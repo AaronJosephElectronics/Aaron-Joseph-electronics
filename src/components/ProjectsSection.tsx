@@ -9,9 +9,9 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ onNavigate }) 
   const projects = [
     {
       title: 'St. Joseph ESP',
-      tag: 'Hardware Project',
+      tag: 'Hardware Project · V17 Dual NodeMCU-32S',
       description:
-        'Smart variable DC power supply project with live BLE/USB console, full interactive simulator, wiring notes, and firmware guide.',
+        'Programmable ESP32 enclosure project with built-in 4×4 membrane keypad, KY-023 joystick, and 1.8" ST7735 TFT screen (V17 uses 2× NodeMCU-32S with 16 exposed GPIOs).',
       action: 'Open Project Page',
       icon: <Cpu className="w-6 h-6 text-[#075985]" aria-hidden="true" />,
       onClick: () => onNavigate('st-joseph-esp'),
