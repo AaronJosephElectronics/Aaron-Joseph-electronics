@@ -1,0 +1,142 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { AppView, Navbar } from './components/Navbar';
+import { HeroSection } from './components/HeroSection';
+import { SerialHubSection } from './components/SerialHubSection';
+import { NewsSection } from './components/NewsSection';
+import { ElectronicsLabSection } from './components/ElectronicsLabSection';
+import { ExampleCodesSection } from './components/ExampleCodesSection';
+import { CompilersSection } from './components/CompilersSection';
+import { ProjectsSection } from './components/ProjectsSection';
+import { InteractiveConsoleSection } from './components/InteractiveConsoleSection';
+import { ProjectSimulatorSection } from './components/ProjectSimulatorSection';
+import { HowToMakeSection } from './components/HowToMakeSection';
+import { PortCity2Page } from './components/PortCity2Page';
+import { StJosephAppDemoPage } from './components/StJosephAppDemoPage';
+import { StJosephLedDemoPage } from './components/StJosephLedDemoPage';
+import { WeatherStationPage } from './components/WeatherStationPage';
+import { Footer } from './components/Footer';
+import { OfflineIndicator } from './hooks/usePWAInstall';
+
+function viewFromHash(hash: string): AppView {
+  if (hash.startsWith('#/st-joseph-esp')) return 'st-joseph-esp';
+  if (hash.startsWith('#/port-city-2')) return 'port-city-2';
+  if (hash.startsWith('#/st-joseph-app-demo')) return 'st-joseph-app-demo';
+  if (hash.startsWith('#/st-joseph-led')) return 'st-joseph-led';
+  if (hash.startsWith('#/weather-station')) return 'weather-station';
+  return 'home';
+}
+
+export default function App() {
+  const [view, setView] = useState<AppView>(() =>
+    typeof window !== 'undefined' ? viewFromHash(window.location.hash) : 'home'
+  );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setView(viewFromHash(window.location.hash));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const navigate = useCallback((nextView: AppView, anchor?: string) => {
+    setView(nextView);
+    if (nextView === 'st-joseph-esp') {
+      window.location.hash = '#/st-joseph-esp';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (nextView === 'port-city-2') {
+      window.location.hash = '#/port-city-2';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (nextView === 'st-joseph-app-demo') {
+      window.location.hash = '#/st-joseph-app-demo';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (nextView === 'st-joseph-led') {
+      window.location.hash = '#/st-joseph-led';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (nextView === 'weather-station') {
+      window.location.hash = '#/weather-station';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (anchor) {
+      window.history.replaceState(null, '', anchor);
+      window.setTimeout(() => {
+        document.querySelector(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 40);
+    } else {
+      window.history.replaceState(null, '', window.location.pathname);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  return (
+    <div id="top" className="min-h-screen flex flex-col bg-white text-[#1F2328]">
+      <Navbar activeView={view} onNavigate={navigate} />
+
+      {view !== 'home' && (
+        <div className="bg-[#F4F5F6] border-b border-slate-200">
+          <div className="max-w-[1200px] mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('home')}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#075985] hover:text-[#0C4A6E] transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Back to Aaron Joseph Electronics</span>
+            </button>
+            <span className="text-xs font-medium text-slate-600">
+              {view === 'st-joseph-esp'
+                ? 'Dedicated Project Page · St. Joseph ESP'
+                : view === 'port-city-2'
+                  ? 'Dedicated Game Page · Port City 2'
+                  : view === 'st-joseph-led'
+                    ? 'Interactive Demo · St joseph LED'
+                    : view === 'weather-station'
+                      ? 'Hardware Project · Weather Station'
+                      : 'Interactive Demo · St Joseph Mobile App'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1">
+        {view === 'home' && (
+          <>
+            <HeroSection onNavigate={navigate} />
+            <SerialHubSection />
+            <ElectronicsLabSection />
+            <ExampleCodesSection />
+            <CompilersSection />
+            <ProjectsSection onNavigate={navigate} />
+            <NewsSection onOpenWeatherStation={() => navigate('weather-station')} />
+          </>
+        )}
+
+        {view === 'st-joseph-esp' && (
+          <>
+            <InteractiveConsoleSection />
+            <ProjectSimulatorSection />
+            <HowToMakeSection />
+          </>
+        )}
+
+        {view === 'port-city-2' && <PortCity2Page />}
+        {view === 'st-joseph-app-demo' && <StJosephAppDemoPage />}
+        {view === 'st-joseph-led' && <StJosephLedDemoPage />}
+        {view === 'weather-station' && <WeatherStationPage />}
+      </main>
+
+      <Footer onNavigate={navigate} />
+      <OfflineIndicator />
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Aaron Joseph Electronics — St. Joseph ESP",
+  "description": "Official product showcase and interactive BLE telemetry console for the St. Joseph ESP Power Supply by Aaron Joseph Electronics.",
+  "requestFramePermissions": ["bluetooth"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,2791 @@
+// /esp code/
+#include <Arduino.h>
+#include <esp_adc_cal.h>
+// Embedded sensing.h (single-file firmware)
+#include <Arduino.h>
+
+// Restored full desktop: GPIO36 voltage ADC, GPIO39 current ADC, GPIO19 relay.
+// Passive divider junctions are inputs only; all original peripheral pins retained.
+// Nominal estimates: verify against a meter before relying on readings.
+namespace Sensing {
+constexpr int VOLTAGE_PIN=36, CURRENT_PIN=39;
+constexpr float VOLTAGE_RATIO=11.0f, CURRENT_RATIO=1.5f;
+constexpr float ACS_VOLTS_PER_AMP=0.185f;
+float volts=0, amps=0, watts=0, zeroMv=0;
+bool zeroed=false, fault=false;
+float voltagePinMv=0, currentPinMv=0;
+char pinText[32]="36:WAIT 39:WAIT";
+char voltageText[28]="V: WAIT", currentText[28]="A: ZERO REQUIRED", powerText[28]="W: UNAVAILABLE";
+inline float millivolts(int pin){
+ // Compatible with classic ESP32 cores without analogReadMilliVolts().
+ static esp_adc_cal_characteristics_t calibration;
+ static bool ready=false;
+ if(!ready){
+  esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_11, ADC_WIDTH_BIT_12, 1100, &calibration);
+  ready=true;
+ }
+ // Other apps also use the ADC. Restore this channel before each measurement
+ // and discard settling conversions after switching from the joystick.
+ analogReadResolution(12);
+ analogSetPinAttenuation(pin,ADC_11db);
+ analogRead(pin); delayMicroseconds(100); analogRead(pin);
+ unsigned long sum=0;
+ for(int i=0;i<32;i++){sum+=analogRead(pin);delayMicroseconds(50);}
+ return esp_adc_cal_raw_to_voltage((sum+16)/32, &calibration);
+}
+inline void begin(){
+ analogReadResolution(12);
+ pinMode(VOLTAGE_PIN,INPUT);pinMode(CURRENT_PIN,INPUT);
+ analogSetPinAttenuation(VOLTAGE_PIN,ADC_11db);
+ analogSetPinAttenuation(CURRENT_PIN,ADC_11db);
+}
+inline void zero(){
+ // Deliberate only: user must physically disconnect the load first.
+ zeroMv=millivolts(CURRENT_PIN);
+ zeroed=zeroMv>1300&&zeroMv<2000;
+}
+inline void sample(){
+ float v=millivolts(VOLTAGE_PIN), i=millivolts(CURRENT_PIN);
+ voltagePinMv=v;currentPinMv=i;
+ snprintf(pinText,sizeof(pinText),"36:%.2f 39:%.2fV",v*0.001f,i*0.001f);
+ fault=v>=3000||i>=3000;
+ volts=v*0.001f*VOLTAGE_RATIO;
+ amps=zeroed?(i-zeroMv)*0.001f*CURRENT_RATIO/ACS_VOLTS_PER_AMP:0;
+ watts=volts*amps;
+ snprintf(voltageText,sizeof(voltageText),"V: %.2f EST",volts);
+ if(zeroed){
+  snprintf(currentText,sizeof(currentText),"A: %.2f EST",amps);
+  snprintf(powerText,sizeof(powerText),"W: %.2f EST",watts);
+ }else{strcpy(currentText,"A: ZERO REQUIRED");strcpy(powerText,"W: UNAVAILABLE");}
+ if(fault){
+  strcpy(voltageText,v>=3000?"FAULT GPIO36 HIGH":"FAULT GPIO39 HIGH");
+  strcpy(currentText,"A: UNAVAILABLE");strcpy(powerText,"W: UNAVAILABLE");
+ }
+}
+inline String diagnostics(){
+ return String("ESTIMATES; ")+pinText+"; "+voltageText+"; "+currentText+"; "+powerText+"; NOT CALIBRATED";
+}
+}
+
+// End embedded sensing.h
+namespace PortCity { void begin(); void tick(); void resume(); bool exitRequested(); }
+#include <math.h>
+#include <SPI.h>
+#include <Preferences.h>
+Preferences preferences;
+int cursorSpeed=3;
+bool calibrated=false;
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
+#include <BLE2902.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+// Nordic UART service: browser writes RX and subscribes to TX notifications.
+const char *BLE_SERVICE="6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const char *BLE_RX="6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const char *BLE_TX="6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+BLEServer *bleServer=nullptr;
+BLECharacteristic *bleTx=nullptr;
+QueueHandle_t bleQueue=nullptr;
+volatile bool bleConnected=false;
+volatile bool restartAdvertising=false;
+class ConnectionCallbacks: public BLEServerCallbacks {
+ void onConnect(BLEServer*) override {bleConnected=true;}
+ void onDisconnect(BLEServer*) override {
+  bleConnected=false; xQueueReset(bleQueue); restartAdvertising=true;
+ }
+};
+class ReceiveCallbacks: public BLECharacteristicCallbacks {
+ void onWrite(BLECharacteristic *characteristic) override {
+  auto value=characteristic->getValue();
+  for(size_t i=0;i<value.length();i++) {
+   uint8_t c=value[i];
+   if(xQueueSend(bleQueue,&c,0)!=pdTRUE) {
+    // Drop the partial message and force the parser to reject it at LF.
+    xQueueReset(bleQueue); uint8_t bad=1,lf=10;
+    xQueueSend(bleQueue,&bad,0); xQueueSend(bleQueue,&lf,0); break;
+   }
+  }
+ }
+};
+void bleReply(String text) {
+ if(!bleConnected||!bleTx)return;
+ text += "\n";
+ for(size_t offset=0;offset<text.length()&&bleConnected;offset+=20) {
+  size_t count=min((size_t)20,text.length()-offset);
+  bleTx->setValue((uint8_t*)text.c_str()+offset,count);
+  bleTx->notify(); delay(10);
+ }
+}
+bool startBLE() {
+ bleQueue=xQueueCreate(1024,sizeof(uint8_t));
+ if(!bleQueue)return false;
+ BLEDevice::init("ST JOSEPH ESP32");
+ bleServer=BLEDevice::createServer();
+ bleServer->setCallbacks(new ConnectionCallbacks());
+ BLEService *service=bleServer->createService(BLE_SERVICE);
+ bleTx=service->createCharacteristic(BLE_TX,BLECharacteristic::PROPERTY_NOTIFY);
+ bleTx->addDescriptor(new BLE2902());
+ BLECharacteristic *rx=service->createCharacteristic(BLE_RX,BLECharacteristic::PROPERTY_WRITE);
+ rx->setCallbacks(new ReceiveCallbacks());
+ service->start();
+ BLEAdvertising *advertising=BLEDevice::getAdvertising();
+ advertising->addServiceUUID(BLE_SERVICE);
+ advertising->setScanResponse(true);
+ advertising->start();
+ return true;
+}
+bool btReady=false, connected=false;
+unsigned long number=0;
+char phoneNumber[13]="NONE";
+// News messages: NEWS:<printable English text>, followed by LF.
+char newsLines[64][26] = {"WAITING FOR NEWS", "SEND NEWS:YOUR HEADLINE", "FROM YOUR PHONE"};
+int newsCount=3, newsScroll=0;
+bool newsReceived=false;
+void receiveNews(const char *text){
+ memset(newsLines,0,sizeof(newsLines));newsCount=0;newsScroll=0;
+ // Each pipe-separated item starts a new numbered point, with a blank row.
+ String input(text);int start=0,item=0;
+ while(start<(int)input.length() && newsCount<60){
+  int end=input.indexOf('|',start);if(end<0)end=input.length();
+  String entry=input.substring(start,end);start=end+1;entry.trim();
+  String lower=entry;lower.toLowerCase();
+  int link=lower.indexOf("read full article");
+  if(link>=0)entry=entry.substring(0,link);
+  entry.trim();if(!entry.length())continue;
+  int prefix=0;while(prefix<(int)entry.length() && isDigit(entry[prefix]))prefix++;
+  if(prefix && prefix<(int)entry.length() && entry[prefix]=='.')entry=entry.substring(prefix+1);
+  entry.trim();if(!entry.length())continue;
+  if(item && newsCount<64)newsCount++;
+  entry=String(++item)+". "+entry;
+  int pos=0;
+  while(pos<(int)entry.length() && newsCount<64){
+   while(pos<(int)entry.length() && entry[pos]==' ')pos++;
+   int stop=min(pos+25,(int)entry.length());
+   if(stop<(int)entry.length() && entry[stop]!=' '){
+    int space=entry.lastIndexOf(' ',stop);
+    if(space>pos)stop=space;
+   }
+   int col=0;
+   for(int i=pos;i<stop;i++){char c=entry[i];if(c>='a'&&c<='z')c-=32;newsLines[newsCount][col++]=c;}
+   newsCount++;pos=stop;
+  }
+ }
+ if(!newsCount){strcpy(newsLines[0],"NO NEWS TEXT");newsCount=1;}
+ newsReceived=true;
+}
+void scrollNews(int delta){newsScroll=constrain(newsScroll+delta,0,max(0,newsCount-8));}
+#include <cmath>
+const int CS=4, DC=16, RST=17, CLK=18, TFT_MOSI=23;
+void sendByte(uint8_t v) {
+  SPI.transfer(v);
+}
+void command(uint8_t c,const uint8_t *d,int n) {
+  digitalWrite(CS,LOW); digitalWrite(DC,LOW); sendByte(c);
+  digitalWrite(DC,HIGH);
+  for(int i=0;i<n;i++) sendByte(d[i]);
+  digitalWrite(CS,HIGH);
+}
+// Five-column font for AARON ELECTRONICS.
+const char fontChars[] = "AERONLCTISJPH0123456789BDKY*#UGMVFZ+-.=/eWQX:!,?";
+const uint8_t font[][5] = {
+ {0x7E,0x09,0x09,0x09,0x7E}, // A
+ {0x7F,0x49,0x49,0x49,0x41}, // E
+ {0x7F,0x09,0x19,0x29,0x46}, // R
+ {0x3E,0x41,0x41,0x41,0x3E}, // O
+ {0x7F,0x02,0x04,0x08,0x7F}, // N
+ {0x7F,0x40,0x40,0x40,0x40}, // L
+ {0x3E,0x41,0x41,0x41,0x22}, // C
+ {0x01,0x01,0x7F,0x01,0x01}, // T
+ {0x00,0x41,0x7F,0x41,0x00}, // I
+ {0x46,0x49,0x49,0x49,0x31}, // S
+ {0x20,0x40,0x41,0x3F,0x01}, // J
+ {0x7F,0x09,0x09,0x09,0x06}, // P
+ {0x7F,0x08,0x08,0x08,0x7F}, // H
+ {0x3E,0x51,0x49,0x45,0x3E},
+ {0x00,0x42,0x7F,0x40,0x00},
+ {0x42,0x61,0x51,0x49,0x46},
+ {0x21,0x41,0x45,0x4B,0x31},
+ {0x18,0x14,0x12,0x7F,0x10},
+ {0x27,0x45,0x45,0x45,0x39},
+ {0x3C,0x4A,0x49,0x49,0x30},
+ {0x01,0x71,0x09,0x05,0x03},
+ {0x36,0x49,0x49,0x49,0x36},
+ {0x06,0x49,0x49,0x29,0x1E},
+ {0x7F,0x49,0x49,0x49,0x36}, // B
+ {0x7F,0x41,0x41,0x22,0x1C}, // D
+ {0x7F,0x08,0x14,0x22,0x41}, // K
+ {0x07,0x08,0x70,0x08,0x07}, // Y
+ {0x14,0x08,0x3E,0x08,0x14}, // *
+ {0x14,0x7F,0x14,0x7F,0x14}, // #
+ {0x3F,0x40,0x40,0x40,0x3F}, // U
+ {0x3E,0x41,0x49,0x49,0x7A}, // G
+ {0x7F,0x02,0x0C,0x02,0x7F}, // M
+ {0x1F,0x20,0x40,0x20,0x1F}, // V
+ {0x7F,0x09,0x09,0x09,0x01}, // F
+ {0x61,0x51,0x49,0x45,0x43}, // Z
+ {0x08,0x08,0x3E,0x08,0x08},
+ {0x08,0x08,0x08,0x08,0x08},
+ {0,0x60,0x60,0,0},
+ {0x14,0x14,0x14,0x14,0x14},
+ {0x20,0x10,0x08,0x04,0x02},
+ {0x38,0x54,0x54,0x54,0x18},
+ {0x3F,0x40,0x38,0x40,0x3F}, // W
+ {0x3E,0x41,0x51,0x21,0x5E}, // Q
+ {0x63,0x14,0x08,0x14,0x63}, // X
+ {0,0x36,0x36,0,0}, // colon
+ {0,0,0x5F,0,0}, // !
+ {0,0x50,0x30,0,0}, // comma
+ {0x02,0x01,0x51,0x09,0x06} // ?
+};
+bool textPixel(int x,int y,const char *text,int left,int top,int scale) {
+ int tx=x-left, ty=y-top;
+ if(tx<0 || ty<0 || ty>=7*scale) return false;
+ int index=tx/(6*scale), column=(tx%(6*scale))/scale;
+ int length=0;
+ while(text[length]) length++;
+ if(index>=length || column>=5) return false;
+ for(int i=0;fontChars[i];i++) {
+  if(fontChars[i]==text[index])
+   return (font[i][column] & (1<<(ty/scale)))!=0;
+ }
+ return false;
+}
+// Opening-screen lettering: one extra vertical pixel thickens strokes
+// without widening the words or closing the gaps between letters.
+bool logoTextPixel(int x,int y,const char *text,int left,int top) {
+ return textPixel(x,y,text,left,top,1) ||
+        textPixel(x,y-1,text,left,top,1);
+}
+// Thick segments with straight, flat ends (no round caps).
+bool stroke(int x,int y,int ax,int ay,int bx,int by) {
+ float dx=bx-ax, dy=by-ay;
+ float dot=(x-ax)*dx+(y-ay)*dy;
+ float length2=dx*dx+dy*dy;
+ if(dot<0 || dot>length2) return false;
+ float cross=(x-ax)*dy-(y-ay)*dx;
+ return cross*cross<=16.0f*length2;
+}
+
+const int JOY_X=34, JOY_Y=35, JOY_SW=27;
+const int rowPins[4]={32,33,21,22}, colPins[4]={13,14,25,26};
+const char keys[4][4]={{'1','2','3','A'},{'4','5','6','B'},{'7','8','9','C'},{'*','0','#','D'}};
+char scanKey(){char k=0; int n=0; for(int r=0;r<4;r++){digitalWrite(rowPins[r],LOW);pinMode(rowPins[r],OUTPUT);delayMicroseconds(20);for(int c=0;c<4;c++)if(!digitalRead(colPins[c])){k=keys[r][c];n++;}pinMode(rowPins[r],INPUT);}return n==1?k:0;}
+// -1 opening, 0 desktop, 1 keypad, 2 joystick, 3 Pong, 4 Snake.
+int page=-1, centerX=2048,centerY=2048,cursorX=30,cursorY=45;
+char shownKey=0;
+int dotX=80,dotY=64; bool stickPressed=false,over=false;
+int score=0,paddle=64,ai=64,bx=80,by=64,vx=2,vy=1;
+int sx[250],sy[250],len=3,dir=1,nextDir=1,foodX=15,foodY=10;
+uint32_t tick=0;
+void food(){bool occupied;do{foodX=random(26);foodY=random(15);occupied=false;for(int i=0;i<len;i++)if(sx[i]==foodX&&sy[i]==foodY)occupied=true;}while(occupied);}
+void restart(){over=false;score=0;paddle=ai=64;bx=80;by=64;vx=2;vy=1;len=3;dir=nextDir=1;for(int i=0;i<len;i++){sx[i]=8-i;sy[i]=7;}food();tick=millis();}
+char infoLines[8][27];
+uint32_t infoUpdated=0;
+void updateInfo(){
+ snprintf(infoLines[0],27,"CHIP ESP32");
+ snprintf(infoLines[1],27,"REV %u",(unsigned)ESP.getChipRevision());
+ snprintf(infoLines[2],27,"CPU %u MHZ",ESP.getCpuFreqMHz());
+ snprintf(infoLines[3],27,"FLASH %u KB",ESP.getFlashChipSize()/1024);
+ snprintf(infoLines[4],27,"CODE %u KB",ESP.getSketchSize()/1024);
+ snprintf(infoLines[5],27,"FREE RAM %u KB",ESP.getFreeHeap()/1024);
+ snprintf(infoLines[6],27,"MIN RAM %u KB",ESP.getMinFreeHeap()/1024);
+ snprintf(infoLines[7],27,"UP %lu S",(unsigned long)(millis()/1000));
+ infoUpdated=millis();
+}
+int menuPage=0;
+char calcEntry[20]="0", calcResult[24]="";
+double calcFirst=0;
+char calcOp=0;
+bool calcNew=true;
+void calculatorKey(char k){
+ if(k=='*'){strcpy(calcEntry,"0");calcResult[0]=0;calcOp=0;calcNew=true;return;}
+ if(k>='0'&&k<='9'){
+   if(calcNew){calcEntry[0]=0;calcNew=false;calcResult[0]=0;}
+   if(strlen(calcEntry)<12){if(!strcmp(calcEntry,"0"))calcEntry[0]=0;int n=strlen(calcEntry);calcEntry[n]=k;calcEntry[n+1]=0;}
+   return;
+ }
+ if(k=='A'||k=='B'||k=='C'||k=='D'){
+   calcFirst=atof(calcEntry);calcOp=k;calcNew=true;calcResult[0]=0;return;
+ }
+ if(k=='#'&&calcOp){
+   double second=atof(calcEntry), result=0;
+   if(calcOp=='D'&&second==0){strcpy(calcResult,"DIVIDE BY ZERO");}
+   else{
+     if(calcOp=='A')result=calcFirst+second;
+     if(calcOp=='B')result=calcFirst-second;
+     if(calcOp=='C')result=calcFirst*second;
+     if(calcOp=='D')result=calcFirst/second;
+     if(!(result >= -1e12 && result <= 1e12))strcpy(calcResult,"OUT OF RANGE");
+     else{snprintf(calcResult,sizeof(calcResult),"%.8g",result);strncpy(calcEntry,calcResult,sizeof(calcEntry)-1);calcEntry[sizeof(calcEntry)-1]=0;}
+   }
+   calcOp=0;calcNew=true;
+ }
+}
+// Electrical calculator: user-entered values, never sensor readings.
+char powerEntry[16]="", powerAnswer[26]="ENTER FIRST VALUE";
+double powerFirst=0;
+int powerMode=0, powerStage=0;
+void powerKey(char k){
+ if(k=='A'||k=='B'||k=='C'){powerMode=k-'A';powerStage=0;powerEntry[0]=0;strcpy(powerAnswer,"ENTER FIRST VALUE");return;}
+ if(k=='*'){powerEntry[0]=0;return;}
+ if((k>='0'&&k<='9')||k=='0'||k=='D'){
+  if(k=='D'&&strchr(powerEntry,'.'))return;
+  int n=strlen(powerEntry);if(n<12){powerEntry[n]=k=='D'?'.':k;powerEntry[n+1]=0;}return;
+ }
+ if(k=='#'){
+  double v=atof(powerEntry);
+  if(!powerEntry[0]||!std::isfinite(v)||v<=0){strcpy(powerAnswer,"ENTER VALUE ABOVE ZERO");return;}
+  if(powerStage==0){powerFirst=v;powerStage=1;strcpy(powerAnswer,"ENTER SECOND VALUE");}
+  else{double answer=powerMode==0?powerFirst*v:powerFirst/v;
+   if(!std::isfinite(answer)||answer>1e12)strcpy(powerAnswer,"OUT OF RANGE");
+   else snprintf(powerAnswer,sizeof(powerAnswer),"%0.7g %s",answer,powerMode==0?"W":powerMode==1?"A":"V");
+   powerStage=0;
+  }
+  powerEntry[0]=0;
+ }
+}
+void settingsKey(char k){
+ if(k=='4'||k=='6'){
+  cursorSpeed=constrain(cursorSpeed+(k=='6'?1:-1),1,5);
+  preferences.putUInt("speed",cursorSpeed);
+ }
+ if(k=='#'){
+  long ax=0,ay=0;
+  for(int i=0;i<32;i++){ax+=analogRead(JOY_X);ay+=analogRead(JOY_Y);delay(2);}
+  centerX=ax/32;centerY=ay/32;calibrated=true;
+ }
+}
+// Bench diagnostic ONLY: all relay contact terminals must be empty.
+// Unknown trigger polarity: releasing IN is NOT a guaranteed electrical OFF.
+constexpr int RELAY_TEST_PIN = 19;
+bool relayTestActive = false;
+uint32_t relayTestDeadline = 0;
+const char *relayTestState = "RELAY OFF";
+void releaseRelayTest() {
+ digitalWrite(RELAY_TEST_PIN, LOW); pinMode(RELAY_TEST_PIN, OUTPUT);
+ relayTestActive = false;
+ relayTestState = "RELAY OFF";
+}
+void startRelayTest(bool high) {
+ digitalWrite(RELAY_TEST_PIN, high ? HIGH : LOW);
+ pinMode(RELAY_TEST_PIN, OUTPUT);
+ relayTestActive = true;
+ relayTestDeadline = millis() + 2000;
+ relayTestState = high ? "IN HIGH - 2 SEC" : "IN LOW - 2 SEC";
+}
+// Timer remains a simulation until polarity and safe interface are verified.
+int controlRow=0, virtualKey=0;
+const char virtualKeys[]="123A456B789C*0#D";
+unsigned expOn=5, expOff=5, expCycles=3, expCycle=0;
+bool expRunning=false, expPhaseOn=false;
+bool expPreviewReady=false; // Phone Start requires a fresh preview after Stop/edit.
+uint32_t expDeadline=0, expStarted=0, expElapsed=0;
+char expReason[26]="READY - DEMO ONLY";
+void stopExperiment(const char *reason){
+ expPreviewReady=false;
+ if(expRunning)expElapsed=(millis()-expStarted)/1000;
+ expRunning=false;expPhaseOn=false;releaseRelayTest();
+ snprintf(expReason,sizeof(expReason),"%s",reason);
+}
+String experimentStatus(){
+ return String("DEMO ONLY; RELAY CONTROL ACTIVE; ")+expReason+
+ "; CYCLE="+String(expCycle)+"/"+String(expCycles)+
+ "; ELAPSED="+String(expRunning?(millis()-expStarted)/1000:expElapsed)+"s; "+Sensing::diagnostics();
+}
+void startExperiment(){
+ if(Sensing::fault)return;
+ digitalWrite(RELAY_TEST_PIN,HIGH);
+ expPreviewReady=false;
+ expCycle=1;expRunning=true;expPhaseOn=true;expStarted=millis();
+ expElapsed=0;expDeadline=millis()+expOn*1000;
+ strcpy(expReason,"RELAY ON");
+}
+bool experimentCommand(const char *cmd){
+ if(!strcmp(cmd,"SENSE:RAW")){bleReply(Sensing::diagnostics());return true;}
+ if(!strncmp(cmd,"EXP:SAVE:",9)){
+  unsigned a,b,c;int end=0;
+  if(expRunning){bleReply("ERROR: stop demo before editing");return true;}
+  if(sscanf(cmd+9,"%u,%u,%u%n",&a,&b,&c,&end)!=3||cmd[9+end]!=0||a<1||a>3600||b<1||b>3600||c>100){
+   bleReply("ERROR: EXP:SAVE:on,off,cycles; seconds 1-3600; cycles 0-100 (0=infinite)");return true;
+  }
+  expPreviewReady=false;
+  expOn=a;expOff=b;expCycles=c;
+  preferences.putUInt("expOn",a);preferences.putUInt("expOff",b);preferences.putUInt("expCycles",c);
+  bleReply("SAVED: DEMO routine");return true;
+ }
+ if(!strcmp(cmd,"EXP:PREVIEW")){
+  expPreviewReady=!expRunning;
+  bleReply(String("DEMO PREVIEW: ")+expOn+"s ON, "+expOff+"s OFF, "+expCycles+" cycles; REAL RELAY SWITCHES");return true;
+ }
+ if(!strcmp(cmd,"EXP:DEMO")){
+  if(expRunning)bleReply("ERROR: demo already running");
+  else if(!expPreviewReady)bleReply("ERROR: request Preview again before Start");
+  else{startExperiment();bleReply("TIMER STARTED: REAL RELAY");}return true;
+ }
+ if(!strcmp(cmd,"STOP")){stopExperiment("STOPPED BY PHONE");bleReply(experimentStatus());return true;}
+ if(!strcmp(cmd,"STATUS")||!strcmp(cmd,"EXP:REPORT")){bleReply(experimentStatus());return true;}
+ if(!strcmp(cmd,"START")||!strcmp(cmd,"ON")||!strcmp(cmd,"EXP:START")){
+  bleReply("ERROR: real output disabled; switching hardware missing");return true;
+ }
+ return false;
+}
+// Embedded nokia_racer.h (single-file firmware)
+// User-supplied pseudo-3D racer adapted to the existing dashboard hardware.
+namespace NokiaRacer {
+struct Rv { float pos, x, spd, tx, vmax, t; uint8_t col; bool traffic; };
+enum { ST_TITLE, ST_COUNT, ST_RACE, ST_FINISH };
+const int W=160,H=128;
+static uint16_t *fb=nullptr;
+// ===================== DRAWING HELPERS =====================
+static inline int imin(int a, int b) { return a < b ? a : b; }
+static inline int imax(int a, int b) { return a > b ? a : b; }
+
+static inline uint16_t pack(int r, int g, int b) {
+  if (r < 0) r = 0; else if (r > 255) r = 255;
+  if (g < 0) g = 0; else if (g > 255) g = 255;
+  if (b < 0) b = 0; else if (b > 255) b = 255;
+  uint16_t c = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+  return (uint16_t)((c >> 8) | (c << 8));
+}
+
+static inline void putpx(int x, int y, uint16_t c) {
+  if (x >= 0 && y >= 0 && x < W && y < H) fb[y * W + x] = c;
+}
+
+static void fillRect(int x, int y, int w, int h, uint16_t c) {
+  int x1 = imin(x + w, W), y1 = imin(y + h, H);
+  x = imax(x, 0); y = imax(y, 0);
+  for (int j = y; j < y1; j++) { uint16_t* p = &fb[j * W + x]; for (int i = x; i < x1; i++) *p++ = c; }
+}
+
+#define GL(a,b,c,d,e) ((uint16_t)(((a)<<12)|((b)<<9)|((c)<<6)|((d)<<3)|(e)))
+static const uint16_t font3x5[59] = {
+  GL(0,0,0,0,0), GL(2,2,2,0,2), GL(5,5,0,0,0), GL(5,7,5,7,5), GL(3,6,2,3,6), GL(5,1,2,4,5), GL(2,5,2,5,3), GL(2,2,0,0,0),
+  GL(1,2,2,2,1), GL(4,2,2,2,4), GL(5,2,7,2,5), GL(0,2,7,2,0), GL(0,0,0,2,4), GL(0,0,7,0,0), GL(0,0,0,0,2), GL(1,1,2,4,4),
+  GL(7,5,5,5,7), GL(2,6,2,2,7), GL(7,1,7,4,7), GL(7,1,7,1,7), GL(5,5,7,1,1), GL(7,4,7,1,7), GL(7,4,7,5,7), GL(7,1,1,1,1), GL(7,5,7,5,7), GL(7,5,7,1,7),
+  GL(0,2,0,2,0), GL(0,2,0,2,4), GL(1,2,4,2,1), GL(0,7,0,7,0), GL(4,2,1,2,4), GL(7,1,3,0,2), GL(2,5,7,4,3),
+  GL(2,5,7,5,5), GL(6,5,6,5,6), GL(3,4,4,4,3), GL(6,5,5,5,6), GL(7,4,6,4,7), GL(7,4,6,4,4), GL(3,4,5,5,3), GL(5,5,7,5,5), GL(7,2,2,2,7), GL(1,1,1,5,2), GL(5,5,6,5,5), GL(4,4,4,4,7), GL(5,7,7,5,5),
+  GL(6,5,5,5,5), GL(2,5,5,5,2), GL(6,5,6,4,4), GL(2,5,5,7,3), GL(6,5,6,5,5), GL(3,4,2,1,6), GL(7,2,2,2,2), GL(5,5,5,5,7), GL(5,5,5,5,2), GL(5,5,7,7,5), GL(5,5,2,5,5), GL(5,5,2,2,2), GL(7,1,2,4,7)
+};
+
+static void textS(int x, int y, const char* s, uint16_t col, int sc) {
+  for (; *s; s++, x += 4 * sc) {
+    int ch = *s;
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    if (ch < 32 || ch > 90) ch = '?';
+    uint16_t g = font3x5[ch - 32];
+    for (int r = 0; r < 5; r++) {
+      int bits = (g >> (12 - 3 * r)) & 7;
+      for (int c = 0; c < 3; c++) if (bits & (4 >> c)) fillRect(x + c * sc, y + r * sc, sc, sc, col);
+    }
+  }
+}
+static void text(int x, int y, const char* s, uint16_t col) { textS(x, y, s, col, 1); }
+static int textW(const char* s, int sc) { return (int)strlen(s) * 4 * sc - sc; }
+// text with a black shadow so it can be read on any background
+static void textB(int x, int y, const char* s, uint16_t col, int sc) {
+  textS(x + sc, y + sc, s, pack(0, 0, 0), sc);
+  textS(x, y, s, col, sc);
+}
+
+static uint32_t hsh(uint32_t k) {
+  k ^= k << 13; k ^= k >> 17; k ^= k << 5;
+  k *= 2654435761u;
+  return k ^ (k >> 15);
+}
+
+// ===================== TRACKS AND THEMES =====================
+const int HZ = 50;                 // horizon row
+const int SMAX = H - 1 - HZ;       // number of road rows
+const float KD = 300.0f;           // distance = KD / row
+const float RW = 1.05f;            // road half width in pixels per row
+const int NSEG = 300;
+const float SEGLEN = 10.0f;
+const float LOOP = NSEG * SEGLEN;  // length of one lap
+const float CMAX = 0.0007f;
+const int NLAPS = 3;
+const float OBJSP = 14.0f;         // distance between roadside objects
+const int NR = 5, NT = 4, NCARS = NR + NT;
+
+static const uint8_t SKYT[3][3] = {{70, 130, 230}, {235, 160, 100}, {4, 4, 28}};
+static const uint8_t SKYB[3][3] = {{190, 215, 240}, {250, 215, 165}, {40, 35, 80}};
+static const uint8_t GRS[3][2][3] = {{{60, 140, 70}, {52, 128, 62}}, {{232, 192, 122}, {220, 180, 110}}, {{14, 32, 20}, {10, 26, 16}}};
+static const uint8_t RDS[3][2][3] = {{{86, 86, 92}, {96, 96, 102}}, {{100, 92, 90}, {110, 102, 98}}, {{42, 42, 50}, {50, 50, 60}}};
+static const uint8_t RMB[3][2][3] = {{{210, 40, 40}, {240, 240, 240}}, {{200, 70, 40}, {235, 235, 225}}, {{160, 40, 40}, {170, 170, 175}}};
+static const uint8_t LNE[3][3] = {{230, 230, 230}, {235, 225, 200}, {200, 200, 215}};
+static const char* const TNAME[3] = {"CITY DAY", "DESERT", "NIGHT CITY"};
+static const uint8_t PAL[8][3] = {
+  {200, 40, 40}, {40, 90, 200}, {230, 200, 40}, {40, 160, 80},
+  {240, 240, 240}, {35, 35, 40}, {220, 120, 30}, {130, 60, 180}
+};
+
+static float curveT[NSEG];
+static float rowCx[SMAX + 1], rowHw[SMAX + 1];
+static int th = 0;                 // current theme / track
+
+static void buildTrack(int t) {
+  float ph1 = t * 1.7f, ph2 = t * 0.9f;
+  float f1 = 0.043f + 0.006f * t, f2 = 0.017f + 0.004f * t;
+  for (int i = 0; i < NSEG; i++) {
+    float v = sinf(i * f1 + ph1) * 0.8f + sinf(i * f2 + ph2) * 0.6f;
+    if (fabsf(v) < 0.3f) v = 0; else v = (v > 0 ? v - 0.3f : v + 0.3f) / 0.9f;
+    if (v > 1) v = 1; if (v < -1) v = -1;
+    curveT[i] = v * CMAX;
+  }
+}
+
+// ===================== GAME STATE =====================
+static int state = ST_TITLE;
+static float pos, speed, playerX, nitro, bgScroll, raceTime, cdT, bumpT, shakeT;
+static int finalRank;
+static Rv cars[NCARS];
+static int gFog, gFR, gFG, gFB;
+
+static float rnd() { return random(10000) / 10000.0f; }
+static const float LANES[3] = {-0.66f, 0.0f, 0.66f};
+
+static void startRace() {
+  pos = 0; speed = 0; playerX = 0; nitro = 100; raceTime = 0; bumpT = 0; shakeT = 0;
+  cdT = 3.2f; state = ST_COUNT; finalRank = 0;
+  for (int i = 0; i < NR; i++) {
+    Rv &r = cars[i];
+    r.traffic = false; r.pos = 14 + i * 11; r.x = LANES[i % 3]; r.tx = r.x;
+    r.vmax = 62 + rnd() * 10; r.spd = 0; r.t = 1 + rnd() * 3; r.col = i + 1;
+  }
+  for (int i = NR; i < NCARS; i++) {
+    Rv &r = cars[i];
+    r.traffic = true; r.pos = 90 + (i - NR) * 70 + rnd() * 20; r.x = LANES[random(3)]; r.tx = r.x;
+    r.vmax = 22 + rnd() * 8; r.spd = r.vmax; r.t = 99; r.col = random(8);
+  }
+}
+
+static int rankNow() {
+  int ahead = 0;
+  for (int i = 0; i < NR; i++) if (cars[i].pos > pos) ahead++;
+  return 1 + ahead;
+}
+
+// ===================== INPUT =====================
+static char held=0;
+static bool key(char k){return held==k;}
+// ===================== PHYSICS =====================
+static float curveAt(float z) {
+  int seg = ((int)(z / SEGLEN)) % NSEG;
+  if (seg < 0) seg += NSEG;
+  return curveT[seg];
+}
+
+static void updateRace(float dt, float steer, bool brake, bool nitroKey) {
+  float cn = curveAt(pos) / CMAX;
+  bool off = fabsf(playerX) > 1.08f;
+  bool nit = nitroKey && nitro > 0 && !brake && state == ST_RACE;
+  float vmax = 74;
+  if (nit) vmax = 110;
+  if (off) vmax *= 0.5f;
+  if (state == ST_COUNT) { speed = 0; return; }
+  if (state == ST_FINISH) { vmax = 30; nit = false; }
+  if (brake) speed -= 70 * dt;
+  else if (speed < vmax) speed += (nit ? 60 : 26) * dt * (1.0f - 0.55f * speed / vmax);
+  else speed -= (off ? 90 : 45) * dt;
+  if (speed < 0) speed = 0;
+  if (nit) nitro -= 35 * dt; else if (nitro < 100) nitro += 3.5f * dt;
+  if (nitro < 0) nitro = 0;
+  float pc = speed / 74.0f; if (pc > 1.2f) pc = 1.2f;
+  playerX += steer * dt * 2.4f * pc;
+  playerX -= cn * dt * 1.0f * pc * pc;
+  if (playerX > 2.2f) { playerX = 2.2f; speed *= 0.97f; }
+  if (playerX < -2.2f) { playerX = -2.2f; speed *= 0.97f; }
+  pos += speed * dt;
+  bgScroll += cn * speed * dt * 0.35f;
+  if (off && speed > 10) shakeT = 0.1f;
+  if (bumpT > 0) bumpT -= dt;
+  if (shakeT > 0) shakeT -= dt;
+
+  for (int i = 0; i < NCARS; i++) {
+    Rv &r = cars[i];
+    if (state == ST_COUNT) break;
+    float dz = r.pos - pos;
+    if (!r.traffic) {
+      float vm = r.vmax;
+      if (dz > 70) vm *= 0.88f; else if (dz < -25) vm *= 1.15f;
+      r.spd += (vm - r.spd) * dt * 0.8f;
+      r.t -= dt;
+      if (r.t <= 0) { r.tx = LANES[random(3)]; r.t = 2 + rnd() * 3; }
+      r.x += (r.tx - r.x) * dt * 1.5f;
+    } else {
+      if (dz < -40) { r.pos = pos + 160 + rnd() * 120; r.x = LANES[random(3)]; r.vmax = 22 + rnd() * 8; r.spd = r.vmax; r.col = random(8); }
+      dz = r.pos - pos;
+    }
+    r.pos += r.spd * dt;
+    float dx = r.x - playerX;
+    dz = r.pos - pos;
+    if (bumpT <= 0 && fabsf(dz) < 3.2f && fabsf(dx) < 0.30f) {
+      bumpT = 0.6f; shakeT = 0.35f;
+      if (r.traffic) speed *= 0.35f; else { speed *= 0.7f; r.spd *= 0.85f; }
+      playerX += (dx > 0 ? -0.18f : 0.18f);
+      r.x += (dx > 0 ? 0.18f : -0.18f);
+    }
+  }
+  if (state == ST_RACE) {
+    raceTime += dt;
+    if (pos >= NLAPS * LOOP) { state = ST_FINISH; finalRank = rankNow(); }
+  }
+}
+
+// ===================== RENDERING =====================
+static uint16_t fcol(int r, int g, int b) {
+  r += ((gFR - r) * gFog) >> 8; g += ((gFG - g) * gFog) >> 8; b += ((gFB - b) * gFog) >> 8;
+  return pack(r, g, b);
+}
+static void rc(int x, int y, int w, int h, int r, int g, int b) {
+  if (w < 1) w = 1; if (h < 1) h = 1;
+  fillRect(x, y, w, h, fcol(r, g, b));
+}
+static void setFogRow(int s) { gFog = s >= 16 ? 0 : (16 - s) * 14; }
+
+static void drawBackground() {
+  for (int y = 0; y < HZ; y++) {
+    int k = y * 256 / HZ;
+    uint16_t c = pack(SKYT[th][0] + (((int)SKYB[th][0] - (int)SKYT[th][0]) * k >> 8),
+                      SKYT[th][1] + (((int)SKYB[th][1] - (int)SKYT[th][1]) * k >> 8),
+                      SKYT[th][2] + (((int)SKYB[th][2] - (int)SKYT[th][2]) * k >> 8));
+    uint16_t* p = &fb[y * W]; for (int i = 0; i < W; i++) p[i] = c;
+  }
+  if (th == 2) for (int i = 0; i < 34; i++) putpx(hsh(i) % W, hsh(i + 99) % (HZ - 12), pack(220, 220, 255));
+  int sr = th == 0 ? 6 : (th == 1 ? 9 : 5);
+  int sx0 = th == 0 ? 128 : (th == 1 ? 112 : 36), sy0 = th == 0 ? 16 : (th == 1 ? 30 : 18);
+  uint16_t sc = th == 0 ? pack(255, 250, 210) : (th == 1 ? pack(255, 200, 90) : pack(235, 235, 215));
+  for (int dy = -sr; dy <= sr; dy++) {
+    int hw2 = (int)sqrtf((float)(sr * sr - dy * dy));
+    fillRect(sx0 - hw2, sy0 + dy, hw2 * 2 + 1, 1, sc);
+  }
+  int ib = (int)bgScroll;
+  for (int x = 0; x < W; x++) {
+    int sx = ((x + ib) % 960 + 960) % 960;
+    int h; uint16_t col;
+    if (th == 1) { h = 14 + (int)(10 * sinf(sx * 0.045f) + 6 * sinf(sx * 0.12f + 1.0f)); col = pack(176, 118, 88); }
+    else { int idx = sx / 9; h = 8 + (int)(hsh(idx) % 34); col = th == 0 ? pack(125, 145, 178) : pack(14, 16, 38); }
+    fillRect(x, HZ - h, 1, h, col);
+    if (th == 2) {
+      int m = sx % 9;
+      if (m >= 2 && m <= 6 && (m & 1) == 0)
+        for (int yy = 3; yy < h; yy += 4) if ((hsh((sx / 9) * 13 + yy) & 3) == 0) putpx(x, HZ - yy, pack(255, 220, 110));
+    }
+  }
+}
+
+static void renderRoad() {
+  float off = 0, dxw = 0, dprev = 0;
+  for (int s = SMAX; s >= 1; s--) {
+    float d = KD / s, dd = d - dprev; dprev = d;
+    dxw += curveAt(pos + d) * dd;
+    off += dxw * dd;
+    float hw = RW * s;
+    float cx = W / 2 + (off - playerX) * hw;
+    rowCx[s] = cx; rowHw[s] = hw;
+    int y = HZ + s;
+    float z = pos + d;
+    int bG = ((int)(z * 0.1f)) & 1, bR = ((int)(z * 0.25f)) & 1;
+    setFogRow(s);
+    fillRect(0, y, W, 1, fcol(GRS[th][bG][0], GRS[th][bG][1], GRS[th][bG][2]));
+    int rw = (int)(hw * 0.13f) + 1;
+    int L = (int)(cx - hw), R = (int)(cx + hw);
+    fillRect(L - rw, y, rw, 1, fcol(RMB[th][bR][0], RMB[th][bR][1], RMB[th][bR][2]));
+    fillRect(R, y, rw, 1, fcol(RMB[th][bR][0], RMB[th][bR][1], RMB[th][bR][2]));
+    fillRect(L, y, R - L, 1, fcol(RDS[th][bG][0], RDS[th][bG][1], RDS[th][bG][2]));
+    if ((((int)(z * 0.25f)) & 3) < 2) {
+      int lw = (int)(hw * 0.025f) + 1;
+      uint16_t lc = fcol(LNE[th][0], LNE[th][1], LNE[th][2]);
+      fillRect((int)(cx - hw * 0.333f) - lw / 2, y, lw, 1, lc);
+      fillRect((int)(cx + hw * 0.333f) - lw / 2, y, lw, 1, lc);
+    }
+  }
+}
+
+static void drawCar(int cx, int by, int w, const uint8_t* c, bool brake, int flame) {
+  if (w < 3) w = 3;
+  int h = w * 55 / 100; if (h < 2) h = 2;
+  int x0 = cx - w / 2;
+  rc(x0 - 1, by - 1, w + 2, 2, 20, 20, 20);
+  int ww = w * 18 / 100, wh = h * 38 / 100;
+  rc(x0, by - wh, ww, wh, 12, 12, 12);
+  rc(x0 + w - ww, by - wh, ww, wh, 12, 12, 12);
+  rc(x0, by - h * 62 / 100, w, h * 44 / 100, c[0], c[1], c[2]);
+  rc(x0 + w * 14 / 100, by - h, w * 72 / 100, h * 42 / 100, c[0] * 3 / 4, c[1] * 3 / 4, c[2] * 3 / 4);
+  rc(x0 + w * 22 / 100, by - h * 95 / 100, w * 56 / 100, h * 28 / 100, 40, 60, 85);
+  rc(x0 + w * 4 / 100, by - h * 20 / 100, w * 92 / 100, h * 12 / 100, c[0] / 2, c[1] / 2, c[2] / 2);
+  int lr = brake ? 255 : 200, lg = brake ? 70 : 20;
+  rc(x0 + w * 4 / 100, by - h * 55 / 100, w * 20 / 100, h * 14 / 100, lr, lg, 20);
+  rc(x0 + w * 76 / 100, by - h * 55 / 100, w * 20 / 100, h * 14 / 100, lr, lg, 20);
+  rc(cx - w * 7 / 100, by - h * 34 / 100, w * 14 / 100, h * 9 / 100, 235, 235, 235);
+  if (flame > 0) {
+    rc(x0 + w * 18 / 100, by, w * 14 / 100, flame, 255, 180, 40);
+    rc(x0 + w * 68 / 100, by, w * 14 / 100, flame, 255, 180, 40);
+    rc(x0 + w * 21 / 100, by, w * 8 / 100, flame / 2 + 1, 120, 180, 255);
+    rc(x0 + w * 71 / 100, by, w * 8 / 100, flame / 2 + 1, 120, 180, 255);
+  }
+}
+
+static void drawProp(int type, int side, int cx, int by, int u, uint32_t hh) {
+  if (u < 3) return;
+  if (th == 1) {                                   // desert
+    if (type == 0) { rc(cx - u * 40 / 100, by - u * 30 / 100, u * 80 / 100, u * 30 / 100, 150, 110, 80); rc(cx - u * 25 / 100, by - u * 50 / 100, u * 50 / 100, u * 22 / 100, 170, 125, 90); }
+    else if (type == 3) { rc(cx, by - u * 130 / 100, u * 8 / 100, u * 130 / 100, 90, 65, 45); rc(cx - u * 35 / 100, by - u * 120 / 100, u * 80 / 100, u * 8 / 100, 90, 65, 45); }
+    else {
+      int hgt = type == 1 ? u : u * 160 / 100;
+      rc(cx, by - hgt, u * 20 / 100, hgt, 50, 130, 60);
+      rc(cx - u * 25 / 100, by - hgt * 65 / 100, u * 25 / 100, u * 12 / 100, 50, 130, 60);
+      rc(cx - u * 25 / 100, by - hgt * 85 / 100, u * 12 / 100, hgt * 25 / 100, 50, 130, 60);
+      rc(cx + u * 20 / 100, by - hgt * 50 / 100, u * 25 / 100, u * 12 / 100, 50, 130, 60);
+      rc(cx + u * 33 / 100, by - hgt * 70 / 100, u * 12 / 100, hgt * 25 / 100, 50, 130, 60);
+    }
+    return;
+  }
+  bool night = (th == 2);
+  if (type == 0) {                                 // building
+    int w = u * 140 / 100, h = u * 280 / 100;
+    int x0 = cx + side * w / 2 - w / 2;
+    int p = (hh >> 12) & 3;
+    int r = p == 0 ? 170 : (p == 1 ? 110 : (p == 2 ? 190 : 120));
+    int g = p == 0 ? 90 : (p == 1 ? 130 : (p == 2 ? 170 : 120));
+    int b = p == 0 ? 80 : (p == 1 ? 160 : (p == 2 ? 120 : 130));
+    if (night) { r /= 5; g /= 5; b /= 4; }
+    rc(x0, by - h, w, h, r, g, b);
+    if (u >= 8) for (int rr = 0; rr < 5; rr++) for (int cc = 0; cc < 3; cc++) {
+      bool lit = ((hsh(hh + rr * 7 + cc * 3) & 3) == 0) || (night && (hsh(hh + rr + cc * 5) & 1));
+      rc(x0 + w * (15 + 30 * cc) / 100, by - h + h * (8 + 18 * rr) / 100, w * 18 / 100, h * 8 / 100, lit ? 250 : 60, lit ? 230 : 80, lit ? 140 : 110);
+    }
+  } else if (type == 1) {                          // lamp post
+    rc(cx, by - u * 150 / 100, u * 7 / 100, u * 150 / 100, 70, 70, 75);
+    rc(cx - side * u * 22 / 100 - u * 6 / 100, by - u * 152 / 100, u * 30 / 100, u * 7 / 100, 70, 70, 75);
+    rc(cx - side * u * 30 / 100 - u * 6 / 100, by - u * 148 / 100, u * 14 / 100, u * 8 / 100, 255, 245, 170);
+    if (night) rc(cx - side * u * 38 / 100 - u * 6 / 100, by - u * 144 / 100, u * 30 / 100, u * 16 / 100, 120, 110, 60);
+  } else if (type == 2) {                          // tree
+    rc(cx, by - u * 50 / 100, u * 12 / 100, u * 50 / 100, 90, 60, 40);
+    int fr2 = night ? 4 : 1;
+    rc(cx - u * 25 / 100, by - u * 85 / 100, u * 60 / 100, u * 40 / 100, 40 / fr2, 130 / fr2, 50 / fr2);
+    rc(cx - u * 35 / 100, by - u * 75 / 100, u * 80 / 100, u * 25 / 100, 50 / fr2, 145 / fr2, 60 / fr2);
+  } else {                                         // billboard
+    rc(cx - u * 40 / 100, by - u * 120 / 100, u * 6 / 100, u * 120 / 100, 80, 80, 85);
+    rc(cx + u * 70 / 100, by - u * 120 / 100, u * 6 / 100, u * 120 / 100, 80, 80, 85);
+    int p = (hh >> 12) & 3;
+    rc(cx - u * 55 / 100, by - u * 210 / 100, u * 140 / 100, u * 90 / 100, night ? 240 : (p & 1 ? 230 : 40), night ? 220 : (p & 2 ? 200 : 90), night ? 120 : (p & 1 ? 60 : 200));
+    rc(cx - u * 45 / 100, by - u * 200 / 100, u * 120 / 100, u * 25 / 100, 255, 255, 255);
+  }
+}
+
+static void drawScenery() {
+  int kNear = (int)((pos + 5) / OBJSP), kFar = (int)((pos + KD / 2.5f) / OBJSP);
+  for (int k = kFar; k >= kNear; k--) {
+    float dz = k * OBJSP - pos;
+    if (dz < 4) continue;
+    int sI = (int)(KD / dz);
+    if (sI < 2 || sI > SMAX) continue;
+    setFogRow(sI);
+    for (int side = -1; side <= 1; side += 2) {
+      uint32_t hh = hsh(k * 2 + (side > 0 ? 1 : 0) + 7 * th);
+      if ((hh & 7) == 0) continue;
+      float xo = side * (1.45f + ((hh >> 4) & 3) * 0.4f);
+      int cx = (int)(rowCx[sI] + xo * rowHw[sI]);
+      drawProp((hh >> 8) & 3, side, cx, HZ + sI, (int)rowHw[sI], hh);
+    }
+  }
+}
+
+static void drawCars() {
+  int idx[NCARS], n = 0;
+  for (int i = 0; i < NCARS; i++) idx[n++] = i;
+  for (int i = 1; i < n; i++) {                    // far to near
+    int v = idx[i], j = i - 1;
+    while (j >= 0 && cars[idx[j]].pos < cars[v].pos) { idx[j + 1] = idx[j]; j--; }
+    idx[j + 1] = v;
+  }
+  for (int i = 0; i < n; i++) {
+    Rv &r = cars[idx[i]];
+    float dz = r.pos - pos;
+    if (dz < 2.5f) continue;
+    int sI = (int)(KD / dz);
+    if (sI < 2 || sI > SMAX) continue;
+    setFogRow(sI);
+    int cx = (int)(rowCx[sI] + r.x * rowHw[sI]);
+    drawCar(cx, HZ + sI, (int)(0.36f * rowHw[sI]), PAL[r.col & 7], false, 0);
+  }
+}
+
+static void drawHud() {
+  char b[24];
+  int rk = rankNow();
+  snprintf(b, sizeof(b), "POS %d/%d", rk, NR + 1);
+  fillRect(1, 1, 36, 9, pack(0, 0, 0)); text(3, 3, b, pack(255, 230, 60));
+  int lap = (int)(pos / LOOP) + 1; if (lap > NLAPS) lap = NLAPS;
+  snprintf(b, sizeof(b), "LAP %d/%d", lap, NLAPS);
+  fillRect(W - 37, 1, 36, 9, pack(0, 0, 0)); text(W - 35, 3, b, pack(255, 255, 255));
+  int t10 = (int)(raceTime * 10);
+  snprintf(b, sizeof(b), "%d:%02d.%d", t10 / 600, (t10 / 10) % 60, t10 % 10);
+  fillRect(W / 2 - 15, 1, 31, 9, pack(0, 0, 0)); text(W / 2 - 13, 3, b, pack(180, 255, 180));
+  fillRect(2, H - 9, 54, 7, pack(0, 0, 0));        // nitro bar
+  fillRect(3, H - 8, 52, 5, pack(40, 20, 0));
+  fillRect(3, H - 8, (int)(nitro * 52 / 100), 5, nitro > 25 ? pack(60, 160, 255) : pack(255, 80, 40));
+  text(60, H - 8, "N2O", pack(120, 180, 255));
+  snprintf(b, sizeof(b), "%d", (int)(speed * 3.2f));
+  int sw = textW(b, 2);
+  fillRect(W - sw - 28, H - 17, sw + 26, 15, pack(0, 0, 0));
+  textS(W - sw - 26, H - 15, b, pack(255, 255, 255), 2);
+  text(W - 20, H - 9, "KMH", pack(150, 150, 150));
+}
+
+static void drawWorld(bool nitroOn, bool braking, float steer) {
+  drawBackground();
+  renderRoad();
+  drawScenery();
+  drawCars();
+  if (nitroOn) {                                   // speed streaks
+    for (int i = 0; i < 8; i++) {
+      int x = (i & 1) ? W - 2 - random(28) : 2 + random(28);
+      int y = HZ + 12 + random(55);
+      fillRect(x, y, 1, 6 + random(8), pack(210, 220, 255));
+    }
+  }
+  int sway = (int)(steer * 3);
+  int shake = shakeT > 0 ? (int)random(3) - 1 : 0;
+  gFog = 0;
+  drawCar(W / 2 + sway + shake, H - 7 + shake, 38, PAL[0], braking, nitroOn ? 4 + (int)random(2) : 0);
+}
+
+static void drawTitle() {
+  fillRect(0, 0, W, 44, pack(0, 0, 0));
+  fillRect(0, 44, W, 1, pack(255, 200, 40));
+  textS(25 + 2, 6 + 2, "ASPHALT", pack(120, 0, 0), 4);
+  textS(25, 6, "ASPHALT", pack(255, 60, 40), 4);
+  text(W / 2 - textW("ESP32 EDITION", 1) / 2, 30, "ESP32 EDITION", pack(255, 220, 90));
+  char b[24];
+  snprintf(b, sizeof(b), "< %s >", TNAME[th]);
+  fillRect(0, 84, W, 20, pack(0, 0, 0));
+  textS(W / 2 - textW(b, 2) / 2, 89, b, pack(255, 255, 255), 2);
+  if ((millis() / 450) & 1) text(W / 2 - textW("PRESS BUTTON TO START", 1) / 2, 112, "PRESS BUTTON TO START", pack(255, 230, 60));
+}
+
+static void drawCountdown() {
+  const char* s;
+  if (cdT > 2.2f) s = "3"; else if (cdT > 1.2f) s = "2"; else if (cdT > 0.2f) s = "1"; else s = "GO!";
+  int sc = 6;
+  textB(W / 2 - textW(s, sc) / 2, 30, s, cdT > 0.2f ? pack(255, 230, 60) : pack(80, 255, 80), sc);
+}
+
+static void drawFinish() {
+  fillRect(14, 22, W - 28, 64, pack(0, 0, 30));
+  fillRect(14, 22, W - 28, 1, pack(255, 255, 255)); fillRect(14, 85, W - 28, 1, pack(255, 255, 255));
+  fillRect(14, 22, 1, 64, pack(255, 255, 255)); fillRect(W - 15, 22, 1, 64, pack(255, 255, 255));
+  char b[24];
+  textS(W / 2 - textW("FINISH!", 2) / 2, 28, "FINISH!", pack(255, 230, 60), 2);
+  snprintf(b, sizeof(b), "POSITION %d/%d", finalRank, NR + 1);
+  text(W / 2 - textW(b, 1) / 2, 46, b, finalRank == 1 ? pack(80, 255, 80) : pack(255, 255, 255));
+  int t10 = (int)(raceTime * 10);
+  snprintf(b, sizeof(b), "TIME %d:%02d.%d", t10 / 600, (t10 / 10) % 60, t10 % 10);
+  text(W / 2 - textW(b, 1) / 2, 58, b, pack(180, 255, 180));
+  if (finalRank == 1) text(W / 2 - textW("YOU WIN!", 1) / 2, 70, "YOU WIN!", pack(255, 200, 40));
+  if ((millis() / 450) & 1) text(W / 2 - textW("PRESS BUTTON", 1) / 2, 76, "PRESS BUTTON", pack(255, 255, 255));
+}
+
+
+static uint32_t lastT=0;
+static bool prevAct=false;
+static int prevDir=0;
+void begin(){if(!fb)fb=(uint16_t*)calloc(W*H,sizeof(uint16_t));if(!fb)return;buildTrack(th);startRace();state=ST_TITLE;lastT=millis();prevAct=true;prevDir=0;}
+bool tick(int dx,int dy){
+ if(!fb)return false;
+ uint32_t now=millis();if(now-lastT<40)return false;
+ float dt=min((now-lastT)/1000.0f,0.05f);lastT=now;
+ held=::scanKey();
+ float steer=constrain(dx/1700.0f,-1.0f,1.0f);
+ if(abs(dx)<350)steer=0;
+ if(key('4'))steer=-1;if(key('6'))steer=1;
+ bool act=!digitalRead(::JOY_SW)||key('A')||key('5');
+ bool edge=act&&!prevAct;prevAct=act;
+ bool brake=dy>850||key('8');
+ int dir=steer>.6f?1:steer<-.6f?-1:0;
+ int dirEdge=dir!=prevDir?dir:0;prevDir=dir;
+ if(state==ST_TITLE){
+  if(dirEdge){th=(th+3+dirEdge)%3;buildTrack(th);pos=0;bgScroll=0;}
+  pos+=40*dt;bgScroll+=curveAt(pos)/CMAX*40*dt*.35f;playerX=0;speed=40;nitro=100;
+  if(edge)startRace();drawWorld(false,false,0);drawTitle();
+ }else{
+  if(state==ST_COUNT){cdT-=dt;if(cdT<=0)state=ST_RACE;}
+  bool nit=act&&nitro>0&&!brake&&state==ST_RACE;
+  updateRace(dt,steer,brake,act);drawWorld(nit,brake,steer);drawHud();
+  if(state==ST_COUNT)drawCountdown();
+  if(state==ST_FINISH){drawFinish();if(edge)state=ST_TITLE;}
+ }
+ return true;
+}
+uint16_t pixel(int x,int y){if(!fb)return 0;uint16_t c=fb[y*W+x];return (c>>8)|(c<<8);}
+}
+
+// End embedded nokia_racer.h
+// Original lightweight apps. Uses existing display, keypad and joystick only.
+namespace Extra {
+int topic=0,points=0; bool running=false,lost=false; uint32_t started=0,elapsed=0,last=0;
+float px=80,py=90,ballX=80,ballY=60,bvx=2,bvy=-2,depth=.5f,dz=.025f,enemy=80;
+int blocks[20][10]={},pieceX=4,pieceY=0; int wallX=0,wallY=0;
+char entry[16]="0";
+void reset(){topic=points=0;running=lost=false;elapsed=0;last=millis();px=80;py=90;ballX=80;ballY=60;bvx=2;bvy=-2;depth=.5f;dz=.025f;enemy=80;memset(blocks,0,sizeof(blocks));pieceX=4;pieceY=0;strcpy(entry,"0");}
+void key(int app,char k){
+ if(k=='#' && app!=14){reset();return;}
+ if(app==14){if(k=='A'){if(running){elapsed+=millis()-started;running=false;}else{started=millis();running=true;}}if(k=='B')topic=(elapsed+(running?millis()-started:0))/100;if(k=='#'){elapsed=0;started=millis();topic=0;}}
+ if(app==15){if(k=='A')topic=(topic+1)%4;if(k=='*')strcpy(entry,"0");if(k=='B'&&!strchr(entry,'.')&&strlen(entry)<12)strcat(entry,".");if(k>='0'&&k<='9'&&strlen(entry)<12){if(!strcmp(entry,"0"))entry[0]=0;int n=strlen(entry);entry[n]=k;entry[n+1]=0;}}
+ if(app==16||app==17){if(k=='6')topic=(topic+1)%5;if(k=='4')topic=(topic+4)%5;}
+ if(app==18){if(k=='4')pieceX=max(0,pieceX-1);if(k=='6')pieceX=min(8,pieceX+1);if(k=='8')last=0;}
+}
+bool update(int app,int dx,int dy){uint32_t now=millis();if(app==14){static uint32_t shown=0;uint32_t n=(elapsed+(running?now-started:0))/100;if(n!=shown){shown=n;return true;}return false;}if(app==20)return NokiaRacer::tick(dx,dy);if(app<18||lost)return false;
+ if(now-last<(uint32_t)(app==18?450:45))return false;last=now;
+ if(app==18){if(abs(dx)>700)pieceX=constrain(pieceX+(dx>0?1:-1),0,8);int y=pieceY+2;if(y>=18||blocks[y][pieceX]||blocks[y][pieceX+1]){for(int a=0;a<2;a++)for(int b=0;b<2;b++)blocks[pieceY+a][pieceX+b]=1;for(int r=17;r>=0;r--){bool full=true;for(int c=0;c<10;c++)if(!blocks[r][c])full=false;if(full){points++;for(int j=r;j>0;j--)memcpy(blocks[j],blocks[j-1],sizeof(blocks[j]));memset(blocks[0],0,sizeof(blocks[0]));r++;}}pieceY=0;if(blocks[0][pieceX]||blocks[0][pieceX+1]||blocks[1][pieceX]||blocks[1][pieceX+1])lost=true;}else pieceY++;}
+ if(app==19){px=constrain(px+dx/350,13.0f,147.0f);ballX+=bvx;ballY+=bvy;if(ballX<3||ballX>156)bvx=-bvx;if(ballY<20)bvy=fabsf(bvy);if(ballY>101&&ballY<109&&fabsf(ballX-px)<17)bvy=-fabsf(bvy);if(ballY>115)lost=true;int c=(int)ballX/16,r=((int)ballY-23)/9;if(c>=0&&c<10&&r>=0&&r<4&&!blocks[r][c]){blocks[r][c]=1;points++;bvy=-bvy;}}
+
+ if(app==21){px=constrain(px+dx/300,12.0f,148.0f);py=constrain(py+dy/500,35.0f,90.0f);enemy+=constrain(ballX-enemy,-1.8f,1.8f);depth+=dz;ballX+=bvx*.4f;if(ballX<15||ballX>145)bvx=-bvx;if(depth>=1){depth=1;dz=-fabsf(dz);if(fabsf(ballX-enemy)>22){points++;ballX=80;}}if(depth<=0){depth=0;if(fabsf(ballX-px)<23){dz=fabsf(dz);bvx=(ballX-px)*.15f;}else lost=true;}}
+ return true;}
+bool txt(int x,int y,const char*s,int yy){return textPixel(x,y,s,4,yy,1);}
+uint16_t pixel(int app,int x,int y){if(app==20)return NokiaRacer::pixel(x,y);char a[32],b[32];snprintf(a,sizeof(a),"SCORE %d",points);
+ if(y<16)return txt(x,y,app==14?"STOPWATCH":app==15?"UNIT CONVERTER":app==16?"ELECTRONICS":app==17?"DEMO GUIDE":app==18?"BLOCK PUZZLE":app==19?"BRICK BREAKER":app==20?"NOKIA RACER":"PERSPECTIVE PONG",4)?0xffff:0x1086;
+ if(y>=113)return txt(x,y,app==14?"A RUN B LAP # ZERO D HOME":app<18?"D HOME":"# RESET D HOME",118)?0xffff:0x1086;
+ if(app==14){uint32_t t=(elapsed+(running?millis()-started:0))/100;snprintf(a,sizeof(a),"%lu.%lu SECONDS",(unsigned long)(t/10),(unsigned long)(t%10));snprintf(b,sizeof(b),"LAP %d.%d S",topic/10,topic%10);return txt(x,y,a,35)||txt(x,y,b,58)||txt(x,y,running?"RUNNING":"STOPPED",82)?(running?0x07e0:0xffe0):0x0823;}
+ if(app==15){const char *labels[]={"V TO MILLIVOLTS","A TO MILLIAMPS","MINUTES TO SECONDS","CELSIUS TO FAHRENHEIT"};double v=atof(entry),out=topic==0||topic==1?v*1000:topic==2?v*60:v*1.8+32;snprintf(a,sizeof(a),"RESULT %.3f",out);return txt(x,y,labels[topic],23)||txt(x,y,entry,42)||txt(x,y,a,61)||txt(x,y,"A MODE B DOT * CLEAR",83)||txt(x,y,"ENTERED VALUES ONLY",99)?0x07ff:0x1003;}
+ if(app==16||app==17){const char* refs[5][4]={{"OHM'S LAW","V = A * OHMS","W = V * A","ENTERED VALUES ONLY"},{"RESISTOR COLOURS","BLACK 0 BROWN 1 RED 2","ORANGE 3 YELLOW 4 GREEN 5","BLUE 6 VIOLET 7 GREY 8"},{"RESISTOR VALUES","WHITE 9 GOLD +/-5%","FIRST TWO: DIGITS","THIRD: POWER OF TEN"},{"GPIO SAFETY","ESP32 SIGNALS: 3.3 V","NEVER APPLY 5 V TO GPIO","USE PROTECTED INTERFACE"},{"MEASUREMENTS","VOLTAGE: UNAVAILABLE","CURRENT: UNAVAILABLE","VERIFY SENSING FIRST"}};
+ const char* guide[5][4]={{"PROJECT DEMONSTRATION","TIMER DEMO ONLY","NOT REAL POWER CONTROL","REAL ON IS DISABLED"},{"LOCAL CONTROLS","JOYSTICK MOVES CURSOR","PRESS TO OPEN APP","* NEXT DESKTOP PAGE"},{"PHONE CONNECTION","CHROME ON ANDROID","HTTPS SITE REQUIRED","DISCONNECT NEVER STARTS"},{"BEFORE DEMONSTRATING","LEAVE STICK AT STARTUP","CHECK DISPLAY AND KEYS","USE USB POWER ONLY"},{"SAFETY FIRST","MEASUREMENTS UNAVAILABLE","STOP TIMER BEFORE GAMES","NO LIVE POWER EXPERIMENT"}};
+ for(int i=0;i<4;i++)if(txt(x,y,app==16?refs[topic][i]:guide[topic][i],24+18*i))return i==0?0xffe0:0xffff;return txt(x,y,"4/6 CHANGE PAGE",100)?0x07ff:0;}
+ if(lost)return txt(x,y,"ROUND FINISHED",45)||txt(x,y,a,65)?0xffff:0x3000;
+ if(app==18){int c=(x-48)/6,r=(y-18)/5;if(x>=48&&x<108&&r>=0&&r<18)return blocks[r][c]||(c>=pieceX&&c<pieceX+2&&r>=pieceY&&r<pieceY+2)?0x07ff:0x0841;return txt(x,y,"4/6 MOVE",22)||txt(x,y,"8 DROP",34)?0xffff:0;}
+ if(app==19){if(y>=103&&y<=107&&fabsf(x-px)<15)return 0x07ff;if((x-ballX)*(x-ballX)+(y-ballY)*(y-ballY)<9)return 0xffff;int c=x/16,r=(y-23)/9;if(y>=23&&y<59&&c<10&&r<4&&!blocks[r][c])return x%16<14&&(y-23)%9<7?0xf800+(r*0x180):0;return 0;}
+
+ if(app==21){float scale=.3f+.7f*(y-25)/85.0f;int left=80-(int)(65*scale),right=80+(int)(65*scale);int ex=80+(enemy-80)*.3f;if((x-ex)*(x-ex)+(y-27)*(y-27)<16)return 0xffe0;if(abs(x-ex)<3&&y>30&&y<41)return 0xf800;if(y==45&&x>60&&x<100)return 0xffff;float s=1-.7f*depth;int ballScreenX=80+(ballX-80)*s,ballScreenY=100-depth*65;int r=2+3*s;if((x-ballScreenX)*(x-ballScreenX)+(y-ballScreenY)*(y-ballScreenY)<r*r)return 0xffff;if(y>104&&fabsf(x-px)<16)return 0x07ff;if(y>40&&(abs(x-left)<2||abs(x-right)<2))return 0xffff;return x>left&&x<right&&y>40?0x032f:0x0841;}
+ return 0;}
+}
+int manualTopic=0;
+void openApp(int n){if(n==20)NokiaRacer::begin();if(n>=14&&n<=21){Extra::reset();stopExperiment("APP OPENED");}page=n;shownKey=0;if(n==13)stopExperiment("GAME OPENED");if(n==3||n==4)restart();if(n==5)updateInfo();if(n==6)calculatorKey('*');}
+// Supply tools first; keep every original app accessible.
+const int desktopApps[]={22,10,7,9,1,2,3,4,5,6,11,8,12,13,14,15,16,17,18,19,20,21};
+int desktopApp(int slot){return slot>=0&&slot<22?desktopApps[slot]:0;}
+int selected(){
+ for(int i=0;i<4;i++){int x=18+76*(i%2),y=23+43*(i/2);
+ if(cursorX>=x-4&&cursorX<=x+47&&cursorY>=y-3&&cursorY<=y+39){return desktopApp(menuPage*4+i);}}
+ return 0;
+}
+// Compact pixel-art symbols: keypad, stick, games, info, calculator,
+// Bluetooth, newspaper, settings, timer and electrical calculator.
+bool appIcon(int x,int y,int n){
+ int a=x-7,b=y-3;
+ if(a<0||a>22||b<0||b>19)return false;
+ switch(n){
+ case 1:return a>=3&&a<=19&&b>=1&&b<=18&&((a-3)%6<3)&&((b-1)%6<3);
+ case 2:return (b>=15&&a>=2&&a<=20)||(a>=10&&a<=12&&b>=5)||(a-11)*(a-11)+(b-4)*(b-4)<16;
+ case 3:return (a<=2&&b>3&&b<17)||(a>=20&&b>3&&b<17)||(a-11)*(a-11)+(b-8)*(b-8)<9;
+ case 4:return (b<4&&a>2&&a<18)||(a>14&&a<18&&b<13)||(b>10&&b<14&&a>6&&a<18)||(a>6&&a<10&&b>10);
+ case 5:return textPixel(x,y,"I",13,5,2);
+ case 6:return (a==2||a==20||b==0||b==19)||(b>=3&&b<=6&&a>5&&a<17)||(b>9&&a>4&&a<19&&a%5<2&&b%5<2);
+ case 7:{
+  // Thin Bluetooth rune: vertical spine, two right-hand triangles,
+  // and crossing left arms. Integer distance test, one-pixel radius.
+  const int ends[5][4]={{18,3,18,22},{18,3,25,9},{25,9,11,19},
+                         {11,6,25,16},{25,16,18,22}};
+  for(int i=0;i<5;i++){
+   int dx=ends[i][2]-ends[i][0],dy=ends[i][3]-ends[i][1];
+   int px=x-ends[i][0],py=y-ends[i][1];
+   int dot=px*dx+py*dy,len=dx*dx+dy*dy,cross=px*dy-py*dx;
+   if(dot>=0&&dot<=len&&cross*cross<=len)return true;
+  }return false;
+ }
+ case 8:return a==1||a==21||b==1||b==18||(a>4&&a<18&&(b==5||b==9||b==13));
+ case 9:return ((a-11)*(a-11)+(b-10)*(b-10)<60)&&((a-11)*(a-11)+(b-10)*(b-10)>15);
+ case 10:return ((a-11)*(a-11)+(b-10)*(b-10)<81&& (a-11)*(a-11)+(b-10)*(b-10)>55)||(a==11&&b>=4&&b<=10)||(b==10&&a>=11&&a<=16);
+ case 13:return (b>4&&b<17&&(a==3||a==19))||(b==10&&a>3&&a<19);
+ case 12:return a==2||a==20||a==11||b==2||b==17;
+ case 22: case 11:return textPixel(x,y,"W",13,5,2);
+ // New apps: stopwatch, conversion arrows, resistor, guide, blocks,
+ // bricks, rally car and perspective court. Embedded pixel art only.
+ case 14:{int r=(a-11)*(a-11)+(b-11)*(b-11);return (r>=42&&r<=67)||(b<=2&&a>=8&&a<=14)||(a==11&&b>=5&&b<=11)||(b==11&&a>=11&&a<=15);}
+ case 15:return (b==5&&a>=2&&a<=20)||(a>=16&&abs(b-5)==20-a)||(b==14&&a>=2&&a<=20)||(a<=6&&abs(b-14)==a-2);
+ case 16:return (b==10&&(a<5||a>17))||(a>=5&&a<=17&&(b==6||b==14))||((a==5||a==17)&&b>=6&&b<=14)||((a==9||a==13)&&b>=7&&b<=13);
+ case 17:return (a==11&&b>=2&&b<=18)||((a==1||a==21)&&b>=2&&b<=18)||((b==2||b==18)&&a>=1&&a<=21)||((b==6||b==10||b==14)&&((a>=4&&a<=8)||(a>=14&&a<=18)));
+ case 18:return ((a>=3&&a<=8&&b>=1&&b<=6)||(a>=3&&a<=8&&b>=8&&b<=13)||(a>=10&&a<=15&&b>=8&&b<=13)||(a>=10&&a<=15&&b>=15&&b<=19));
+ case 19:return (b<=8&&a>=1&&a<=21&&a%8<6&&b%5<3)||(b>=17&&b<=19&&a>=6&&a<=17)||((a-13)*(a-13)+(b-12)*(b-12)<=4);
+ case 20:return ((a==2||a==20)&&b%7<5)||(a>=8&&a<=14&&b>=3&&b<=17)||((a==6||a==16)&&((b>=5&&b<=8)||(b>=12&&b<=15)))||(b==1&&a>=9&&a<=13);
+ case 21:return (b==2&&a>=7&&a<=15)||(b==18&&a>=1&&a<=21)||(a==7-b/3&&b>=3)||(a==15+b/3&&b>=3)||(b==16&&a>=7&&a<=14)||((a-12)*(a-12)+(b-10)*(b-10)<=4);
+
+ }return false;
+}
+uint16_t appColour(int n){
+ const uint16_t colours[]={0x0410,0x780F,0xB300,0x0250,0x4012,0xA145,0xA800,0x0190};
+ return colours[constrain(n-14,0,7)];
+}
+uint16_t homePixel(int x,int y){
+ uint16_t c=((4+y/12)<<11)|((12+y/5)<<5)|(24-y/16);
+ if(y>96+(x/12)%4)c=0x18CA;
+ if(y<16||y>=111)c=0x1086;
+ char title[24];snprintf(title,sizeof(title),"ST JOSEPH ESP V14");
+ if(textPixel(x,y,title,4,4,1)||textPixel(x,y,"* PAGE 5 OK D HOME",4,118,1))c=0xFFFF;
+ const char* names[]={"KEYPAD","JOY","PONG","SNAKE","INFO","CALC","BLUETOOTH","NEWS","SETTINGS","RELAY","W CALC","MANUAL","CITY","TIMER","CONVERT","REFERENCE","GUIDE","BLOCKS","BRICKS","RACER","3D PONG","V A W"};
+ for(int i=0;i<4;i++){
+   int l=18+76*(i%2),t=23+43*(i/2),n=desktopApp(menuPage*4+i);
+   if(selected()==n&&x>=l-2&&x<=l+38&&y>=t-2&&y<=t+27)c=0xFFFF;
+   if(x>=l&&x<=l+36&&y>=t&&y<=t+25){
+     c=n==0?0x4208:n==5?0x0320:n==6?0x780F:n>=14?appColour(n):0x049F;
+     if(n>0 && appIcon(x-l,y-t,n))c=0xFFFF;
+   }
+   if(n>0 && textPixel(x,y,names[n-1],l,t+29,1))c=0xFFFF;
+ }
+ int dx=x-cursorX,dy=y-cursorY;if(dx*dx+dy*dy<=25)c=0x001F;
+ return c;
+}
+uint8_t scene=2;
+uint16_t phase=0;
+uint32_t lastScene=0,lastFrame=0;
+const uint8_t star[7]={0x00,0x15,0x0E,0x1F,0x0E,0x15,0x00};
+const uint8_t atSign[7]={0x0E,0x11,0x17,0x15,0x17,0x10,0x0E};
+uint16_t backgroundPixel(int x,int y) {
+  const uint16_t colours[]={0xFFE0,0x001F,0xF800,0xFFFF};
+  int px=(x+phase)%24, py=(y+phase/2)%24;
+  bool mark=false;
+
+  switch(scene) {
+    case 0:
+      mark=((x+y+phase)/10)%2;
+      break;
+    case 1:
+      mark=(px-12)*(px-12)+(py-12)*(py-12)<=16;
+      break;
+    default: {
+      int gx=px/2-3, gy=py/2-2;
+      if(gx>=0 && gx<5 && gy>=0 && gy<7)
+        mark=((scene==2 ? star[gy] : atSign[gy])
+              & (1<<(4-gx)))!=0;
+    }
+  }
+  return mark ? colours[scene] : 0x0000;
+}
+uint16_t logoPixel(int x,int y){
+ if(page>=14&&page<=21)return Extra::pixel(page,x,y);
+ if(page==-1){
+   if(y>=110) return textPixel(x,y,"A TO CONTINUE",44,117,1)?0xFFFF:0x0000;
+  int dx = x - 80;
+  int dy = y - 64;
+  int distance2 = dx * dx + dy * dy;
+
+  if (distance2 > 61 * 61) {
+    return backgroundPixel(x, y);
+  }
+
+  if (distance2 >= 59 * 59) {
+    return 0x0000;
+  }
+
+  // Thick joined A–E logo.
+  bool logo =
+      stroke(x, y, 43, 72, 65, 23)
+   || stroke(x, y, 65, 23, 87, 72)
+   || stroke(x, y, 50, 54, 79, 54)
+   || stroke(x, y, 65, 23, 99, 23)
+   || stroke(x, y, 77, 48, 108, 48)
+   || stroke(x, y, 87, 72, 118, 72);
+
+  if (logo) {
+    return 0x001F;
+  }
+
+  // Centered blue text, slightly thicker, with clearance from the rim.
+  // The lower line's bounding box stays inside radius 57 (rim starts at 59).
+  if (logoTextPixel(x, y, "ST JOSEPH ESP V14", 36, 79) ||
+      logoTextPixel(x, y, "AARON JOSEPH", 45, 89) ||
+      logoTextPixel(x, y, "ELECTRONICS", 48, 99)) {
+    return 0x001F;
+  }
+
+  return 0xFFFF;
+ }
+ if(page==0)return homePixel(x,y);
+ if(page==13)return 0;
+ if(page==12){
+  const char* titles[]={"HOME","KEYPAD","JOYSTICK","PONG","SNAKE","INFO","CALCULATOR","BLUETOOTH","NEWS","SETTINGS","RELAY","V A W"};
+  const char* help[][5]={
+   {"JOY MOVES CURSOR","PRESS JOY TO OPEN","* NEXT HOME PAGE","# OPEN SELECTED","D LOGO"},
+   {"PRESS ANY KEY","SCREEN SHOWS THE KEY","D RETURNS HOME","",""},
+   {"MOVE JOYSTICK","PRESS TO TEST SWITCH","D RETURNS HOME","",""},
+   {"JOY OR 2/8 MOVE","KEEP THE BALL IN PLAY","# RESTART","D HOME",""},
+   {"JOY OR 2/4/6/8 TURN","EAT FOOD TO GROW","AVOID WALLS AND SELF","# RESTART  D HOME",""},
+   {"ESP32 SYSTEM DETAILS","UPDATES WHEN CHANGED","D HOME","",""},
+   {"TYPE NUMBERS","A + B - C * D /","# EQUALS  * CLEAR","JOY PRESS HOME",""},
+   {"CONNECT FROM PHONE","CHROME AND HTTPS","SHOWS LINK AND NUMBER","D HOME",""},
+   {"PHONE SENDS NEWS","EACH POINT SEPARATE","2/8 OR JOY SCROLL","LINKS STAY ON PHONE","D HOME"},
+   {"4/6 CURSOR SPEED","RELEASE JOYSTICK","# CENTER CALIBRATION","D HOME",""},
+   {"TIMER DEMO ONLY","# START  * STOP","D STOP AND HOME","NO REAL OUTPUT","PHONE EDITS TIMING"},
+   {"ENTERED VALUES ONLY","A FIND W  B FIND A","C FIND V  D DECIMAL","# ENTER  * CLEAR","JOY PRESS HOME"}
+  };
+  if(textPixel(x,y,"MANUAL",4,4,1)||textPixel(x,y,titles[manualTopic],4,20,1)||textPixel(x,y,"4/6 TOPIC  D HOME",4,116,1))return 0xFFFF;
+  for(int i=0;i<5;i++)if(textPixel(x,y,help[manualTopic][i],4,38+i*14,1))return 0xFFFF;
+  return y<16||y>=111?0x1086:0;
+ }
+ if(page==22){
+  if(textPixel(x,y,"VOLT AMP WATT",4,4,1)||
+     textPixel(x,y,Sensing::voltageText,8,28,1)||
+     textPixel(x,y,Sensing::currentText,8,48,1)||
+     textPixel(x,y,Sensing::powerText,8,68,1)||
+     textPixel(x,y,Sensing::pinText,4,84,1)||
+     textPixel(x,y,"EST A=ZERO NO LOAD",4,94,1)||
+     textPixel(x,y,"> 5 RELAY TIMER",4,105,1)||
+     textPixel(x,y,"D HOME   0 STOP",4,119,1))return 0xffff;
+  return y<16||y>=115?0x1086:0;
+ }
+ if(page==6||page==11){
+  if(textPixel(x,y,page==6?"CALCULATOR":"V A W CALCULATOR",4,4,1)||
+     textPixel(x,y,page==6?calcEntry:powerEntry,4,19,1)||
+     textPixel(x,y,page==6?calcResult:powerAnswer,4,32,1))return 0xffff;
+  for(int i=0;i<16;i++){
+   int l=8+(i%4)*38,t=49+(i/4)*14;
+   char label[]={virtualKeys[i],0};
+   if(textPixel(x,y,label,l+8,t,1))return 0xffff;
+   if(i==virtualKey&&x>=l&&x<l+28&&y>=t-2&&y<t+10)return 0x041f;
+  }
+  if(textPixel(x,y,"5 OK D HOME 0 STOP",4,108,1)||textPixel(x,y,page==11?"A W B A C V D DOT":"A+ B- C* D/ #=",4,119,1))return 0xffff;
+  return y<16?0x1086:0;
+ }
+ if(page==11){
+  const char *mode=powerMode==0?"W = V * A":powerMode==1?"A = W / V":"V = W / A";
+  const char *prompt=powerMode==0?(powerStage?"ENTER AMPS":"ENTER VOLTS"):(powerStage?(powerMode==1?"ENTER VOLTS":"ENTER AMPS"):"ENTER WATTS");
+  if(textPixel(x,y,"VOLT AMP WATT",4,4,1)||textPixel(x,y,mode,4,19,1)||
+     textPixel(x,y,prompt,4,35,1)||textPixel(x,y,powerEntry,4,49,1)||
+     textPixel(x,y,powerAnswer,4,64,1)||textPixel(x,y,"A W  B A  C V",4,79,1)||
+     textPixel(x,y,"D DOT * CLEAR # ENTER",4,93,1)||textPixel(x,y,"JOY HOME / NOT MEASURED",4,116,1))return 0xFFFF;
+  return y<30||y>=111?0x1086:0;
+ }
+ if(page==10){
+  char rows[6][27];
+  snprintf(rows[0],27,"ON TIME: %u S",expOn);
+  snprintf(rows[1],27,"OFF TIME: %u S",expOff);
+  if(expCycles)snprintf(rows[2],27,"CYCLES: %u",expCycles);
+  else strcpy(rows[2],"CYCLES: INFINITE");
+  strcpy(rows[3],expRunning?"STOP TIMER":"START PREVIEW");
+  strcpy(rows[4],"REAL OUTPUT LOCKED");strcpy(rows[5],"HOME / STOP");
+  if(textPixel(x,y,"RELAY CYCLE TIMER",4,4,1))return 0xffff;
+  for(int i=0;i<6;i++){
+   if(textPixel(x,y,rows[i],14,22+i*13,1))return 0xffff;
+   if(i==controlRow&&textPixel(x,y,">",3,22+i*13,1))return 0x07ff;
+  }
+  char status[27];
+  unsigned left=expRunning&&(int32_t)(expDeadline-millis())>0?(expDeadline-millis()+999)/1000:0;
+  snprintf(status,27,"%s %uS C%u",expRunning?(expPhaseOn?"RELAY ON":"RELAY OFF"):"STOPPED",left,expCycle);
+  if(textPixel(x,y,status,4,103,1)||textPixel(x,y,"0 STOP  5 OK  4/6 EDIT",4,117,1))return 0xffff;
+  return y<16||y>=115?0x1086:0;
+ }
+ if(page==9){
+  char speed[24];snprintf(speed,sizeof(speed),"CURSOR SPEED %d/5",cursorSpeed);
+  if(textPixel(x,y,"SETTINGS",8,6,2)||
+     textPixel(x,y,speed,8,35,1)||
+     textPixel(x,y,"4 SLOWER 6 FASTER",8,51,1)||
+     textPixel(x,y,"RELEASE JOYSTICK",8,72,1)||
+     textPixel(x,y,"# CALIBRATE",8,85,1)||
+     textPixel(x,y,calibrated?"CENTER UPDATED":"SPEED SAVED",8,100,1)||
+     textPixel(x,y,"D HOME",8,117,1))return 0xFFFF;
+  return y<27||y>=111?0x1086:0;
+ }
+ if(page==8){
+  if(y<18||y>=109){
+   if(textPixel(x,y,"NEWS",4,4,1)||
+      textPixel(x,y,connected?"PHONE CONNECTED":"PHONE OFFLINE",40,4,1)||
+      textPixel(x,y,"2/8 SCROLL D HOME",4,116,1))return 0xFFFF;
+   return 0x1086;
+  }
+  for(int i=0;i<8 && newsScroll+i<newsCount;i++)
+   if(textPixel(x,y,newsLines[newsScroll+i],4,21+i*11,1))return 0xFFFF;
+  return 0;
+ }
+ if(page==7){
+  char value[24];snprintf(value,sizeof(value),"NUMBER %lu",number);
+  if(textPixel(x,y,"BLUETOOTH",8,8,1)||
+     textPixel(x,y,"ST JOSEPH ESP32",8,28,1)||
+     textPixel(x,y,!btReady?"BT FAILED":connected?"CONNECTED":"WAITING",8,48,1)||
+     textPixel(x,y,value,8,68,1)||textPixel(x,y,"PHONE NUMBER",8,86,1)||
+     textPixel(x,y,phoneNumber,8,100,1)||textPixel(x,y,"D HOME",8,118,1))return 0xFFFF;
+  return 0x1086;
+ }
+ if(page==6){
+   char opLine[24];char symbol=calcOp=='A'?'+':calcOp=='B'?'-':calcOp=='C'?'*':calcOp=='D'?'/':' ';
+   snprintf(opLine,sizeof(opLine),"OP %c",symbol);
+   if(textPixel(x,y,"CALCULATOR",20,5,1)||
+      textPixel(x,y,calcEntry,6,30,1)||textPixel(x,y,opLine,6,45,1)||
+      textPixel(x,y,calcResult,6,60,1)||
+      textPixel(x,y,"A + B - C * D /",6,78,1)||
+      textPixel(x,y,"# =  * CLEAR",6,92,1)||
+      textPixel(x,y,"JOY PRESS HOME",6,116,1))return 0xFFFF;
+   return y<23||y>=111?0x1086:0;
+ }
+ if(page==5){
+   if(y<17||y>=111)return textPixel(x,y,"ESP32 INFO",20,5,1)||textPixel(x,y,"D HOME",62,118,1)?0xFFFF:0x1086;
+   for(int i=0;i<8;i++)if(textPixel(x,y,infoLines[i],4,20+i*11,1))return 0xFFFF;
+   return 0x0000;
+ }
+ if(page==1){char k[]={shownKey?shownKey:' ',0};return textPixel(x,y,"KEYPAD",44,8,2)||textPixel(x,y,k,65,40,5)||textPixel(x,y,"D HOME",62,118,1)?0x001F:0xFFFF;}
+ if(page==2){if(textPixel(x,y,"JOYSTICK",32,5,2)||textPixel(x,y,stickPressed?"PRESSED":"RELEASED",56,108,1)||textPixel(x,y,"D HOME",62,118,1))return 0x001F;if((x==80&&y>27&&y<101)||(y==64&&x>9&&x<150))return 0xC618;return (x-dotX)*(x-dotX)+(y-dotY)*(y-dotY)<26?(stickPressed?0xF800:0x001F):0xFFFF;}
+ char label[24];snprintf(label,sizeof(label),"SCORE %d",score);
+ if(y<16||y>=111)return textPixel(x,y,label,4,4,1)||textPixel(x,y,"D HOME # RESTART",32,118,1)?0xFFFF:0x1086;
+ if(over&&y>=44&&y<=80)return textPixel(x,y,"GAME OVER",26,48,2)||textPixel(x,y,"# RESTART",53,72,1)?0xFFFF:0x9800;
+ if(page==3){if((x>=5&&x<=8&&abs(y-paddle)<=12)||(x>=151&&x<=154&&abs(y-ai)<=12))return 0x07E0;if(abs(x-bx)<=2&&abs(y-by)<=2)return 0xFFE0;return x==80&&y%8<4?0xC618:0;}
+ int gx=x/6,gy=(y-18)/6;if(y>=18&&y<108&&gx<26){if(gx==foodX&&gy==foodY)return 0xF800;for(int i=0;i<len;i++)if(gx==sx[i]&&gy==sy[i])return i?0x07E0:0xFFE0;}return 0;
+}
+// Cache native rows, sending only rows that actually changed.
+alignas(4) uint8_t cached[160][256];bool first=true;
+void drawLogo(){
+ 
+ static int oldPage=-99,oldMenu=-1,oldX=0,oldY=0,oldSelection=0;
+ bool partial=!first&&page==0&&oldPage==0&&oldMenu==menuPage;
+ int selection=page==0?selected():0;
+ uint8_t line[256];
+ for(int r=0;r<160;r++){
+  bool cursorColumn=(abs(r-oldX)<=5||abs(r-cursorX)<=5);
+  bool selectionColumn=false;
+  if(selection!=oldSelection){
+   for(int i=0;i<4;i++){
+    int n=desktopApp(menuPage*4+i),l=18+76*(i%2);
+    if((n==selection||n==oldSelection)&&r>=l-2&&r<=l+38)selectionColumn=true;
+   }
+  }
+  if(partial&&!cursorColumn&&!selectionColumn)continue;
+  memcpy(line,cached[r],256);
+  for(int c=0;c<128;c++){
+   int y=127-c;
+   bool affected=!partial||selectionColumn||
+    ((abs(r-oldX)<=5&&abs(y-oldY)<=5)||(abs(r-cursorX)<=5&&abs(y-cursorY)<=5));
+   if(!affected)continue;
+   uint16_t v=logoPixel(r,y);line[2*c]=v>>8;line[2*c+1]=v;
+  }
+  if(first||memcmp(line,cached[r],256)){
+   int lo=0,hi=127;
+   if(!first){
+    while(lo<128&&line[2*lo]==cached[r][2*lo]&&line[2*lo+1]==cached[r][2*lo+1])lo++;
+    while(hi>lo&&line[2*hi]==cached[r][2*hi]&&line[2*hi+1]==cached[r][2*hi+1])hi--;
+   }
+   memcpy(cached[r],line,256);
+   uint8_t xs[]={0,(uint8_t)lo,0,(uint8_t)hi},ys[]={0,(uint8_t)r,0,(uint8_t)r};
+   command(0x2A,xs,4);command(0x2B,ys,4);command(0x2C,nullptr,0);
+   digitalWrite(CS,LOW);digitalWrite(DC,HIGH);SPI.writeBytes(line+2*lo,2*(hi-lo+1));digitalWrite(CS,HIGH);
+  }
+  yield();
+ }
+ first=false;oldPage=page;oldMenu=menuPage;oldX=cursorX;oldY=cursorY;oldSelection=selection;
+}
+void direction(int d){if(d!=(dir+2)%4)nextDir=d;}
+void keyEvent(char k){
+ // Global stop takes priority over every app, including calculator input.
+ if(k=='0'){releaseRelayTest();stopExperiment("STOPPED BY KEY 0");bleReply("STOP: TIMER STOPPED; RELAY COMMANDED OFF; USE PHYSICAL STOP");return;}
+ if(page>=14&&page<=21){if(k=='D')page=0;else Extra::key(page,k);return;}
+ if(page==-1){if(k=='A'||k=='*'||k=='#')page=0;return;}
+ if(page==6||page==11){
+  if(k=='2')virtualKey=(virtualKey+12)%16;
+  else if(k=='8')virtualKey=(virtualKey+4)%16;
+  else if(k=='4')virtualKey=(virtualKey+15)%16;
+  else if(k=='6')virtualKey=(virtualKey+1)%16;
+  else if(k=='5'){if(page==6)calculatorKey(virtualKeys[virtualKey]);else powerKey(virtualKeys[virtualKey]);}
+  else if(k=='D')page=0;
+  return;
+ }
+ if(k=='D'){releaseRelayTest();if(page==10)stopExperiment("STOPPED LOCALLY");page=page==0?-1:0;return;}
+ if(page==22){if(k=='A'){stopExperiment("ZERO CURRENT");Sensing::zero();Sensing::sample();first=true;return;}if(k=='5'||k=='#')openApp(10);return;}
+ if(page==10){
+  if(k=='2')controlRow=(controlRow+5)%6;
+  if(k=='8')controlRow=(controlRow+1)%6;
+  if(!expRunning&&(k=='4'||k=='6')&&controlRow<3){
+   expPreviewReady=false;
+   unsigned *v=controlRow==0?&expOn:controlRow==1?&expOff:&expCycles;
+   int lo=controlRow==2?0:1,hi=controlRow==2?100:3600;
+   *v=constrain((int)*v+(k=='6'?1:-1),lo,hi);
+   preferences.putUInt(controlRow==0?"expOn":controlRow==1?"expOff":"expCycles",*v);
+  }
+  if(k=='5'||k=='#'){
+   if(controlRow==3){if(expRunning)stopExperiment("STOPPED LOCALLY");else startExperiment();}
+   if(controlRow==5){stopExperiment("STOPPED LOCALLY");page=0;}
+  }
+  if(k=='*')stopExperiment("STOPPED LOCALLY");
+  return;
+ }
+ if(page==12){if(k=='4')manualTopic=(manualTopic+11)%12;if(k=='6')manualTopic=(manualTopic+1)%12;return;}
+ if(page==9){settingsKey(k);return;}
+ if(page==8){if(k=='2')scrollNews(-1);if(k=='8')scrollNews(1);return;}
+ if(page==1){shownKey=k;return;}
+ if(page==0){
+   if(k=='*'){menuPage=(menuPage+1)%6;cursorX=30;cursorY=45;}
+   else if(k=='9'&&menuPage==1)openApp(8);
+   else if(k=='7')openApp(9);
+   else if(k=='C')openApp(10);
+   else if(k=='5'){int n=selected();if(n)openApp(n);}
+   else if(k=='0')openApp(6);
+   else if(k=='A'||k=='B'||k=='C'){int n=desktopApp(menuPage*4+(k-'A'));if(n)openApp(n);}
+   else if(k=='#'){int n=selected();if(n)openApp(n);}
+   else{if(k=='4')cursorX=30;if(k=='6')cursorX=106;if(k=='2')cursorY=35;if(k=='8')cursorY=78;}return;
+ }
+ if((page==3||page==4)&&k=='#')restart();
+ if(page==3){if(k=='2')paddle=constrain(paddle-10,29,97);if(k=='8')paddle=constrain(paddle+10,29,97);}
+ if(page==4){if(k=='2')direction(0);if(k=='6')direction(1);if(k=='8')direction(2);if(k=='4')direction(3);}
+}
+void setup() {
+  releaseRelayTest();
+  preferences.begin("stj-settings",false);
+  cursorSpeed=constrain((int)preferences.getUInt("speed",3),1,5);
+  expOn=constrain(preferences.getUInt("expOn",5),1U,3600U);
+  expOff=constrain(preferences.getUInt("expOff",5),1U,3600U);
+  expCycles=constrain(preferences.getUInt("expCycles",3),0U,100U);
+  pinMode(JOY_SW,INPUT_PULLUP);
+  analogReadResolution(12);
+  Sensing::begin();
+  for(int i=0;i<4;i++) { pinMode(rowPins[i],INPUT); pinMode(colPins[i],INPUT_PULLUP); }
+  pinMode(CS,OUTPUT); digitalWrite(CS,HIGH);
+  pinMode(DC,OUTPUT); pinMode(CLK,OUTPUT); digitalWrite(CLK,LOW);
+  pinMode(TFT_MOSI,OUTPUT); pinMode(RST,OUTPUT);
+  SPI.begin(CLK,-1,TFT_MOSI,CS);
+  SPI.beginTransaction(SPISettings(8000000,MSBFIRST,SPI_MODE0));
+  digitalWrite(RST,HIGH); delay(100);
+  digitalWrite(RST,LOW); delay(100);
+  digitalWrite(RST,HIGH); delay(200);
+  command(0x01,nullptr,0); delay(150); command(0x11,nullptr,0); delay(500);
+  const uint8_t init[]={
+    0xB1,3,1,0x2C,0x2D, 0xB2,3,1,0x2C,0x2D,
+    0xB3,6,1,0x2C,0x2D,1,0x2C,0x2D, 0xB4,1,7,
+    0xC0,3,0xA2,2,0x84, 0xC1,1,0xC5,
+    0xC2,2,0x0A,0, 0xC3,2,0x8A,0x2A,
+    0xC4,2,0x8A,0xEE, 0xC5,1,0x0E,
+    0x20,0, 0x36,1,0xC0, 0x3A,1,5
+  };
+  unsigned int p=0;
+  while(p<sizeof(init)) {
+    uint8_t c=init[p++], n=init[p++];
+    command(c,init+p,n); p+=n;
+  }
+  command(0x13,nullptr,0); delay(10); command(0x29,nullptr,0); delay(100);
+  // Learn the resting position: leave the stick untouched during startup.
+  long sx=0, sy=0;
+  for(int i=0;i<32;i++) { sx+=analogRead(JOY_X); sy+=analogRead(JOY_Y); delay(2); }
+  centerX=sx/32; centerY=sy/32;
+  btReady=startBLE();
+  drawLogo();
+  
+}
+
+void loop(){
+ if(relayTestActive && (int32_t)(millis()-relayTestDeadline)>=0){releaseRelayTest();first=true;}
+ static bool gameInitialized=false,wasGame=false;
+ static uint32_t gameEntered=0;
+ if(page==13){
+  if(!wasGame){
+   SPI.endTransaction();
+   if(!gameInitialized){PortCity::begin();gameInitialized=true;}
+   else PortCity::resume();
+   wasGame=true;gameEntered=millis();
+  }
+  PortCity::tick();
+  if(millis()-gameEntered>500&&PortCity::exitRequested()){
+   page=0;wasGame=false;
+   SPI.endTransaction();SPI.beginTransaction(SPISettings(8000000,MSBFIRST,SPI_MODE0));
+   const uint8_t orientation=0xC0;command(0x36,&orientation,1);
+   first=true;drawLogo();
+   // Wait for the exit key to be released before the desktop handles input.
+   while(scanKey())delay(5);
+  }
+  delay(1);return;
+ }
+
+ uint32_t now=millis();bool dirty=false;static char candidate=0,stable=0;static uint32_t changed=0,scan=0,mouse=0;static bool cb=false,cs=false;static uint32_t ct=0;
+  static unsigned long last = 0;
+  static char incoming[606];
+  static uint16_t used = 0;
+  static bool invalid = false;
+
+  if(restartAdvertising){restartAdvertising=false;bleServer->startAdvertising();}
+  bool next = btReady && bleConnected;
+  bool btDirty = next != connected;
+  if (next != connected) {
+    used = 0;
+    invalid = false;
+    if(!next){stopExperiment("PHONE DISCONNECTED");dirty=true;}
+    else expPreviewReady=false;
+  }
+  if (next && !connected) {
+    number = 0;
+    last = millis();
+  }
+  connected = next;
+
+  if (connected && page==7 && millis() - last >= 1000) {
+    last = millis();
+    number++;
+    bleReply(String(number));
+    btDirty = true;
+  }
+
+  // Phone messages end with newline (LF or CR+LF).
+  for (int i = 0; i < 64 && connected; i++) {
+    uint8_t received;
+    if(xQueueReceive(bleQueue,&received,0)!=pdTRUE)break;
+    char c = (char)received;
+    if (c == '\r') continue;
+    if (c == '\n') {
+      incoming[used]=0;
+      if (invalid) {
+        bleReply("ERROR: use printable English text, max 600 news characters");
+      } else if (experimentCommand(incoming)) {
+        dirty=true;
+      } else if (used>5 && !strncmp(incoming,"NEWS:",5)) {
+        receiveNews(incoming+5);
+        bleReply("NEWS RECEIVED");
+        if(page==8)dirty=true;
+      } else if (used>0) {
+        bool digits=used<=12;
+        for(int j=0;j<used;j++)if(incoming[j]<'0'||incoming[j]>'9')digits=false;
+        if(digits){strcpy(phoneNumber,incoming);bleReply(String("ESP32 RECEIVED: ")+phoneNumber);btDirty=true;}
+        else bleReply("ERROR: send 1-12 digits or NEWS:your text");
+      }
+      used = 0;
+      invalid = false;
+    } else if (c >= 32 && c <= 126 && used < sizeof(incoming)-1 && !invalid) {
+      incoming[used++] = c;
+    } else {
+      invalid = true;
+    }
+  }
+
+ if(expRunning&&(int32_t)(now-expDeadline)>=0){
+  if(expPhaseOn){expPhaseOn=false;expDeadline=now+expOff*1000;strcpy(expReason,"SIMULATED OFF");}
+  else if(expCycles!=0&&expCycle>=expCycles){stopExperiment("DEMO COMPLETE");if(connected)bleReply(experimentStatus());}
+  else{expCycle++;expPhaseOn=true;expDeadline=now+expOn*1000;strcpy(expReason,"RELAY ON");}
+  if(page==10)dirty=true;
+ }
+ static uint32_t expDisplay=0;
+ digitalWrite(RELAY_TEST_PIN,expRunning&&expPhaseOn&&!Sensing::fault?HIGH:LOW);
+ static uint32_t senseAt=0;
+ if(now-senseAt>=500){
+  senseAt=now;Sensing::sample();
+  if(Sensing::fault)stopExperiment("ADC FAULT");
+  if(page==22)dirty=true;
+ }
+ if(page==10&&expRunning&&now-expDisplay>=1000){expDisplay=now;dirty=true;}
+ if(btDirty && (page==7||page==8))dirty=true;
+ if(now-scan>=5){scan=now;char k=scanKey();if(k!=candidate){candidate=k;changed=now;}if(now-changed>=25&&stable!=candidate){stable=candidate;if(stable){keyEvent(stable);dirty=true;}}}
+ bool click=!digitalRead(JOY_SW);if(click!=cb){cb=click;ct=now;}if(now-ct>=25&&cs!=cb){cs=cb;if(cs&&(page==6||page==11)){keyEvent('5');dirty=true;}else if(cs&&page==-1){page=0;dirty=true;}else if(cs&&(page==9||page==10||page==12||page==22)){keyEvent(page==9?'#':'5');dirty=true;}else if(cs&&page==0){int n=selected();if(n){openApp(n);dirty=true;}}}
+ // Reverse both axes for the upside-down joystick mounting.
+ int dx=centerX-analogRead(JOY_X),dy=centerY-analogRead(JOY_Y);
+ if(now-mouse>=16){float dt=min((uint32_t)(now-mouse),(uint32_t)40)/1000.0f;mouse=now;
+ static float fx=30,fy=45,velocityX=0,velocityY=0;
+ static int previousX=30,previousY=45;
+ if(page==0){
+  if(cursorX!=previousX||cursorY!=previousY){fx=cursorX;fy=cursorY;velocityX=velocityY=0;}
+  float targetX=abs(dx)>300?(dx>0?dx-300:dx+300)*cursorSpeed*0.045f:0;
+  float targetY=abs(dy)>300?(dy>0?dy-300:dy+300)*cursorSpeed*0.045f:0;
+  float blend=dt/(0.035f+dt);
+  velocityX+=(targetX-velocityX)*blend;velocityY+=(targetY-velocityY)*blend;
+  if(!targetX)velocityX=0;if(!targetY)velocityY=0;
+  fx=constrain(fx+velocityX*dt,0.0f,153.0f);fy=constrain(fy+velocityY*dt,18.0f,107.0f);
+  int nx=(int)(fx+0.5f),ny=(int)(fy+0.5f);
+  if(nx!=cursorX||ny!=cursorY){cursorX=nx;cursorY=ny;dirty=true;}
+ }else{fx=cursorX;fy=cursorY;velocityX=velocityY=0;}
+ previousX=cursorX;previousY=cursorY;
+ if(page==6||page==11||page==9||page==10||page==12){
+  static uint32_t navRepeat=0;
+  if((abs(dx)>700||abs(dy)>700)&&now-navRepeat>=200){
+   navRepeat=now;keyEvent(abs(dx)>abs(dy)?(dx>0?'6':'4'):(dy>0?'8':'2'));dirty=true;
+  }
+ }
+ if(page==8){static uint32_t newsRepeat=0;if(abs(dy)>700&&now-newsRepeat>=200){newsRepeat=now;int old=newsScroll;scrollNews(dy>0?1:-1);if(old!=newsScroll)dirty=true;}}
+ if(page==2){int nx=(10+(4095-analogRead(JOY_X))*139/4095)/3*3,ny=(28+(4095-analogRead(JOY_Y))*71/4095)/3*3;if(nx!=dotX||ny!=dotY||click!=stickPressed){dotX=nx;dotY=ny;stickPressed=click;dirty=true;}}
+ if(page==3&&!over&&abs(dy)>350){int p=constrain(paddle+dy/400,29,97);if(p!=paddle){paddle=p;dirty=true;}}
+ if(page==4&&!over){if(abs(dx)>700||abs(dy)>700){if(abs(dx)>abs(dy))direction(dx>0?1:3);else direction(dy>0?2:0);}}
+ }
+ if(page==3&&!over&&now-tick>=30){tick=now;bx+=vx;by+=vy;if(by<=19||by>=107){by=constrain(by,19,107);vy=-vy;}ai=constrain(ai+(by>ai?1:by<ai?-1:0),29,97);
+ if(vx<0&&bx<=11&&bx>=5&&abs(by-paddle)<=14){bx=11;vx=2;score++;}if(vx>0&&bx>=148&&abs(by-ai)<=14){bx=148;vx=-2;}if(bx<2)over=true;if(bx>158){score+=3;bx=80;by=64;vx=-2;}dirty=true;}
+ if(page==4&&!over&&now-tick>=(uint32_t)max(85,220-score*5)){tick=now;dir=nextDir;int nx=sx[0]+(dir==1)-(dir==3),ny=sy[0]+(dir==2)-(dir==0);bool eat=nx==foodX&&ny==foodY;
+ if(nx<0||nx>=26||ny<0||ny>=15)over=true;for(int i=0;i<len-(eat?0:1);i++)if(nx==sx[i]&&ny==sy[i])over=true;
+ if(!over){if(eat&&len<250){len++;score++;}for(int i=len-1;i>0;i--){sx[i]=sx[i-1];sy[i]=sy[i-1];}sx[0]=nx;sy[0]=ny;if(eat)food();}dirty=true;}
+ if(page==-1){
+   if(now-lastScene>=4000){scene=scene==2?3:2;lastScene=now;dirty=true;}
+   if(now-lastFrame>=100){phase=(phase+2)%240;lastFrame=now;dirty=true;}
+ }
+ if(page==5&&now-infoUpdated>=1000){
+   char previous[8][27];memcpy(previous,infoLines,sizeof(previous));
+   updateInfo();if(memcmp(previous,infoLines,sizeof(previous)))dirty=true;
+ }
+ if(page>=14 && page<=21 && Extra::update(page,dx,dy))dirty=true;
+ if(dirty&&page!=13)drawLogo();delay(1);
+}
+
+
+// ================= Bundled PORT CITY implementation =================
+#include <Arduino.h>
+#include <SPI.h>
+#include <math.h>
+extern uint8_t cached[160][256];
+namespace PortCity {
+/* PORT CITY game module, bundled with the default app below.
+   All definitions stay in this source file so no second file is required.
+   Shared framebuffer belongs to the dashboard; game and dashboard run separately.
+*/
+
+
+
+
+
+// Single-file game: function parameters use built-in types for .ino compatibility.
+// Shared game types must be available before function declarations.
+enum { PED, CAR, COP, MARK, SEATED };
+struct Ent {
+  float x, y, a, spd, t;
+  uint8_t kind, col, dir;
+  bool alive, parked;
+  int lastTx, lastTy;
+};
+
+static void spawnNear(int entityIndex, float minD, float maxD);
+static void updatePed(int entityIndex, float dt);
+static void updateCar(int entityIndex, float dt);
+static void updateCop(int entityIndex, float dt);
+
+// ===================== SETTINGS YOU MAY NEED TO CHANGE =====================
+#define TFT_CS   4
+#define TFT_DC   16
+#define TFT_RST  17
+#define SPI_HZ   20000000   // lower to 10000000 if the screen shows garbage
+#define MADCTL_VAL    0xA0  // screen direction. If upside down try 0x60
+#define BGR_ORDER     0     // set 1 if red and blue are swapped
+#define INVERT_COLORS 0     // set 1 if colors look like a negative
+#define COL_OFF 0           // some screens need COL_OFF 2 and ROW_OFF 1 (green tab)
+#define ROW_OFF 0
+
+const int JOY_X = 34, JOY_Y = 35, JOY_SW = 27;
+const bool INVERT_X = true, INVERT_Y = true;     // reverse both joystick axes for mounted orientation
+const byte rowPins[4] = {32, 33, 21, 22};
+const byte colPins[4] = {13, 14, 25, 26};
+const char keymap[4][4] = {
+  {'1', '2', '3', 'A'},
+  {'4', '5', '6', 'B'},
+  {'7', '8', '9', 'C'},
+  {'*', '0', '#', 'D'}
+};
+
+// ===================== SCREEN / DRIVER =====================
+const int W = 160, H = 128;
+const int COLW = 2;
+const int NC = W / COLW;
+const float FOV = 1.05f;
+const float MAXD = 22.0f;
+const int FOGR = 150, FOGG = 175, FOGB = 215;
+static uint16_t* const fb = reinterpret_cast<uint16_t*>(::cached);
+
+static void tftWrite(uint8_t cmd, const uint8_t* d, int n) {
+  digitalWrite(TFT_DC, LOW);
+  digitalWrite(TFT_CS, LOW);
+  SPI.transfer(cmd);
+  if (n) { digitalWrite(TFT_DC, HIGH); SPI.writeBytes((uint8_t*)d, n); }
+  digitalWrite(TFT_CS, HIGH);
+}
+#define CMD(c, ...) { const uint8_t _d[] = {__VA_ARGS__}; tftWrite(c, _d, sizeof(_d)); }
+
+static void tftInit() {
+  pinMode(TFT_CS, OUTPUT); pinMode(TFT_DC, OUTPUT); pinMode(TFT_RST, OUTPUT);
+  digitalWrite(TFT_CS, HIGH);
+  digitalWrite(TFT_RST, HIGH); delay(10);
+  digitalWrite(TFT_RST, LOW);  delay(20);
+  digitalWrite(TFT_RST, HIGH); delay(150);
+  SPI.begin(18, -1, 23, -1);
+  SPI.beginTransaction(SPISettings(SPI_HZ, MSBFIRST, SPI_MODE0));
+  tftWrite(0x01, 0, 0); delay(150);          // software reset
+  tftWrite(0x11, 0, 0); delay(150);          // sleep out
+  CMD(0xB1, 0x01, 0x2C, 0x2D)
+  CMD(0xB2, 0x01, 0x2C, 0x2D)
+  CMD(0xB3, 0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D)
+  CMD(0xB4, 0x07)
+  CMD(0xC0, 0xA2, 0x02, 0x84)
+  CMD(0xC1, 0xC5)
+  CMD(0xC2, 0x0A, 0x00)
+  CMD(0xC3, 0x8A, 0x2A)
+  CMD(0xC4, 0x8A, 0xEE)
+  CMD(0xC5, 0x0E)
+  tftWrite(INVERT_COLORS ? 0x21 : 0x20, 0, 0);
+  CMD(0x36, MADCTL_VAL | (BGR_ORDER ? 0x08 : 0x00))
+  CMD(0x3A, 0x05)                            // 16 bit color
+  CMD(0xE0, 0x02, 0x1C, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2D, 0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10)
+  CMD(0xE1, 0x03, 0x1D, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D, 0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10)
+  tftWrite(0x13, 0, 0); delay(10);
+  tftWrite(0x29, 0, 0); delay(100);          // display on
+}
+
+static void tftFlush() {
+  uint8_t a[4] = {(uint8_t)((COL_OFF) >> 8), (uint8_t)(COL_OFF), (uint8_t)((W - 1 + COL_OFF) >> 8), (uint8_t)(W - 1 + COL_OFF)};
+  uint8_t b[4] = {(uint8_t)((ROW_OFF) >> 8), (uint8_t)(ROW_OFF), (uint8_t)((H - 1 + ROW_OFF) >> 8), (uint8_t)(H - 1 + ROW_OFF)};
+  tftWrite(0x2A, a, 4);
+  tftWrite(0x2B, b, 4);
+  tftWrite(0x2C, 0, 0);
+  digitalWrite(TFT_DC, HIGH);
+  digitalWrite(TFT_CS, LOW);
+  SPI.writeBytes((uint8_t*)fb, W * H * sizeof(uint16_t));
+  digitalWrite(TFT_CS, HIGH);
+}
+
+// ===================== DRAWING HELPERS =====================
+static inline int imin(int a, int b) { return a < b ? a : b; }
+static inline int imax(int a, int b) { return a > b ? a : b; }
+static inline float fr(float v) { return v - floorf(v); }
+
+static inline uint16_t pack(int r, int g, int b) {
+  if (r < 0) r = 0; else if (r > 255) r = 255;
+  if (g < 0) g = 0; else if (g > 255) g = 255;
+  if (b < 0) b = 0; else if (b > 255) b = 255;
+  uint16_t c = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+  return (uint16_t)((c >> 8) | (c << 8));   // display wants high byte first
+}
+
+static void fillRect(int x, int y, int w, int h, uint16_t c) {
+  int x1 = imin(x + w, W), y1 = imin(y + h, H);
+  x = imax(x, 0); y = imax(y, 0);
+  for (int j = y; j < y1; j++) { uint16_t* p = &fb[j * W + x]; for (int i = x; i < x1; i++) *p++ = c; }
+}
+
+// tiny 3x5 font, ASCII 32..90 (letters are upper case only)
+#define GL(a,b,c,d,e) ((uint16_t)(((a)<<12)|((b)<<9)|((c)<<6)|((d)<<3)|(e)))
+static const uint16_t font3x5[59] = {
+  GL(0,0,0,0,0), GL(2,2,2,0,2), GL(5,5,0,0,0), GL(5,7,5,7,5), GL(3,6,2,3,6), GL(5,1,2,4,5), GL(2,5,2,5,3), GL(2,2,0,0,0),
+  GL(1,2,2,2,1), GL(4,2,2,2,4), GL(5,2,7,2,5), GL(0,2,7,2,0), GL(0,0,0,2,4), GL(0,0,7,0,0), GL(0,0,0,0,2), GL(1,1,2,4,4),
+  GL(7,5,5,5,7), GL(2,6,2,2,7), GL(7,1,7,4,7), GL(7,1,7,1,7), GL(5,5,7,1,1), GL(7,4,7,1,7), GL(7,4,7,5,7), GL(7,1,1,1,1), GL(7,5,7,5,7), GL(7,5,7,1,7),
+  GL(0,2,0,2,0), GL(0,2,0,2,4), GL(1,2,4,2,1), GL(0,7,0,7,0), GL(4,2,1,2,4), GL(7,1,3,0,2), GL(2,5,7,4,3),
+  GL(2,5,7,5,5), GL(6,5,6,5,6), GL(3,4,4,4,3), GL(6,5,5,5,6), GL(7,4,6,4,7), GL(7,4,6,4,4), GL(3,4,5,5,3), GL(5,5,7,5,5), GL(7,2,2,2,7), GL(1,1,1,5,2), GL(5,5,6,5,5), GL(4,4,4,4,7), GL(5,7,7,5,5),
+  GL(6,5,5,5,5), GL(2,5,5,5,2), GL(6,5,6,4,4), GL(2,5,5,7,3), GL(6,5,6,5,5), GL(3,4,2,1,6), GL(7,2,2,2,2), GL(5,5,5,5,7), GL(5,5,5,5,2), GL(5,5,7,7,5), GL(5,5,2,5,5), GL(5,5,2,2,2), GL(7,1,2,4,7)
+};
+
+static void textS(int x, int y, const char* s, uint16_t col, int sc) {
+  for (; *s; s++, x += 4 * sc) {
+    int ch = *s;
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    if (ch < 32 || ch > 90) ch = '?';
+    uint16_t g = font3x5[ch - 32];
+    for (int r = 0; r < 5; r++) {
+      int bits = (g >> (12 - 3 * r)) & 7;
+      for (int c = 0; c < 3; c++) if (bits & (4 >> c)) fillRect(x + c * sc, y + r * sc, sc, sc, col);
+    }
+  }
+}
+
+static void text(int x, int y, const char* s, uint16_t col) { textS(x, y, s, col, 1); }
+
+// ===================== THE CITY (generated, uses no memory) =====================
+const int CITY_SIZE = 128;
+// 128x128 tiles. Streets are 4 tiles wide every 8 tiles, blocks of 4x4 between them.
+// '.' = free   '#' = border wall   '1'..'4' = buildings   'T' = tree
+// D diner, G garage, B bank, P police, W warehouse (docks)
+// Door portals preserve the complete exterior and upper floors.
+struct Venue { int bx, by; const char* name; uint8_t style; };
+static const Venue venues[] = {
+ {1,1,"PORT DINER",0}, {3,2,"AUTO GARAGE",1}, {5,4,"CITY BANK",2},
+ {2,5,"POLICE STATION",3}, {6,6,"DOCK WAREHOUSE",4},
+ {9,2,"CIVIC PALACE",2}, {12,4,"SKYLINE OFFICES",2},
+ {9,7,"SUNSET HOTEL",5}, {13,8,"PORT TERMINAL",4}, {2,1,"CORNER CAFE",0}
+};
+static int indoors = -1;
+static bool storyMode = true;
+// Harbour beside the terminal: two wooden piers over a bounded basin.
+static bool harbour(int x,int y) { return x>=112 && x<=125 && y>=64 && y<=79; }
+static bool pier(int x,int y) { return harbour(x,y) && (x<=113 || ((y==68 || y==74) && x<=121)); }
+static bool water(int x,int y) { return harbour(x,y) && !pier(x,y); }
+static float outsideX, outsideY, outsideA;
+static bool menuOpen = false, menuExit = false;
+static int menuPage = 0;
+static int menuSelection = 0;
+static bool startingMenu = true, menuStickReady = false, menuClickReady = false;
+static int venueAt(int x, int y) {
+ for(int i=0;i<10;i++) if((x>>3)==venues[i].bx && (y>>3)==venues[i].by) return i;
+ return -1;
+}
+// Sidewalks occupy the outer road tiles; the middle two remain traffic lanes.
+static bool footpath(int x,int y) {
+ int sx=x&7,sy=y&7;
+ return x>0 && y>0 && x<127 && y<127 && !harbour(x,y) &&
+ ((sx==0 || sx==3) && (sy==0 || sy>=3) ||
+  (sy==0 || sy==3) && (sx==0 || sx>=3));
+}
+static bool cityPark(int x,int y) { return x>=80 && x<120 && y>=72 && y<112; }
+static char tile(int x, int y) {
+  if (x <= 0 || y <= 0 || x >= CITY_SIZE - 1 || y >= CITY_SIZE - 1) return '#';
+  if (indoors >= 0) {
+    if(x<1 || y<1 || x>10 || y>10) return '#';
+    int style=venues[indoors].style;
+    if(y==9 && (x==2 || x==8)) return 'L';
+    if(y==2 && x>=2 && x<=8) return 'C';
+    if(x==9 && y>=2 && y<=6) return 'S';
+    if(style==0 || style==5) {
+      if((x==3 || x==7) && (y==5 || y==8)) return 'F';
+      if((x==2 || x==8) && (y==5 || y==8)) return 'H';
+    } else if(style==1) {
+      if((x==3 || x==7) && y>=5 && y<=7) return 'M';
+    } else if(style==4) {
+      if((x==2 || x==7) && (y==5 || y==7)) return 'K';
+    } else {
+      if((x==3 || x==7) && (y==5 || y==7)) return 'F';
+      if((x==2 || x==8) && (y==5 || y==7)) return 'H';
+    }
+    return '.';
+  }
+  if(harbour(x,y)) return '.';
+  int sx = x & 7, sy = y & 7;
+  if (sx < 4 || sy < 4) return '.';
+  int bx = x >> 3, by = y >> 3;
+  if(bx==2 && by==1) return 'D';
+  if (bx == 1 && by == 1) return 'D';
+  if (bx == 3 && by == 2) return 'G';
+  if (bx == 5 && by == 4) return 'B';
+  if (bx == 2 && by == 5) return 'P';
+  if (bx == 6 && by == 6) return 'W';
+  // New districts keep the existing four-tile road grid and clear paths.
+  if (cityPark(x,y)) {
+    if(sx==6 && sy==6) return 'Q';
+    if(sx==5 && sy==4) return 'L';
+    if(sx==4 && sy==7) return 'U';
+    if(sx==7 && sy==7) return 'T';
+    return '.';
+  }
+  if (bx == 9 && by == 2) return 'B'; // civic palace
+  if (bx == 12 && by == 4) return '3'; // skyline tower
+  if (bx == 9 && by == 7) return '4'; // sunset hotel
+  if (bx == 13 && by == 8) return 'W'; // port terminal
+  int h = (bx * 7 + by * 13 + bx * by * 5) % 7;
+  if (h == 5) {                                   // park
+    if ((sx == 4 || sx == 6) && (sy == 4 || sy == 6)) return 'T';
+    return '.';
+  }
+  return (char)('1' + (h % 4));
+}
+static inline bool freeAt(float x, float y) { return (indoors>=0 || !water((int)floorf(x),(int)floorf(y))) && tile((int)floorf(x), (int)floorf(y)) == '.'; }
+
+static float wallHeight(char t) {
+  switch (t) {
+    case 'H': return 0.55f; case 'M': return 0.65f; case 'K': return 0.8f; case 'C': return 0.55f; case 'F': return 0.4f; case 'S': return 0.95f;
+    case '1': return 2.4f; case '2': return 3.4f; case '3': return 5.0f; case '4': return 3.0f;
+    case 'D': return 1.8f; case 'G': return 2.1f; case 'B': return 3.2f; case 'P': return 2.7f;
+    case 'W': return 2.5f; case 'Q': return 0.85f; case 'L': return 0.48f; case 'U': return 0.37f;  case 'T': return 1.7f;  default: return 2.0f;
+  }
+}
+
+static void windowBlock(float u, float hz, int mx, int my, float cols, float floorH, int &r, int &g, int &b) {
+  float fu = fr(u * cols), fh = fr(hz / floorH);
+  if (hz > 0.3f && fu > 0.22f && fu < 0.78f && fh > 0.3f && fh < 0.78f) {
+    int h = (mx * 31 + my * 17 + (int)(u * cols) * 7 + (int)(hz / floorH) * 13) & 7;
+    if (h < 2) { r = 245; g = 215; b = 110; } else { r = 30; g = 42; b = 72; }
+  }
+}
+
+static void wallTex(char t, float u, float hz, int mx, int my, int &r, int &g, int &b) {
+  if(t=='L') { bool slat=hz>0.20f && fr(hz*18)>0.21f; r=slat?154:49;g=slat?96:45;b=slat?54:43;return; }
+  if(t=='U') { int leaf=((int)(u*13)*7+(int)(hz*24)*11)&15; r=32+leaf*2;g=88+leaf*5;b=38+leaf;return; }
+  if(t=='Q') {
+    bool stone=hz<0.24f, stream=fabsf(u-0.5f)<0.12f;
+    int ripple=((int)(u*12)+(int)(hz*25)+millis()/120)%5;
+    r=stone?140:stream?150:42;g=stone?153:stream?225:115+ripple*15;b=stone?165:240;return;
+  }
+  if(indoors < 0 && venueAt(mx,my)>=0 && (my&7)==4 && (mx&7)==5 && hz<0.85f) {
+    // A single marked door, not a missing wall or a sliced-away building.
+    r=35; g=95; b=110;
+    if(u<0.1f || u>0.9f || hz>0.77f) {r=220;g=180;b=70;}
+    if(u>0.75f && hz>0.34f && hz<0.4f) {r=255;g=220;b=70;}
+    return;
+  }
+  if(indoors>=0) {
+    int style=venues[indoors].style;
+    const int colors[6][3]={{220,205,175},{105,120,130},{215,210,185},{65,90,155},{155,110,70},{185,105,80}};
+    r=colors[style][0];g=colors[style][1];b=colors[style][2];
+    if(t=='#') {
+      if(hz<0.18f){r/=2;g/=2;b/=2;}
+      // Framed pictures: gold frame, sky, hills and a small sun.
+      if(((mx+my)&1)==0 && hz>0.65f && hz<1.35f && u>0.15f && u<0.85f){
+        r=205;g=160;b=55;
+        if(u>0.21f && u<0.79f && hz>0.71f && hz<1.29f){
+          r=65;g=145;b=195;
+          if(hz<0.88f+0.12f*sinf(u*12)){r=45;g=110;b=65;}
+          if(u>0.58f && u<0.7f && hz>1.1f && hz<1.22f){r=255;g=220;b=100;}
+        }
+      }
+    }
+    if(t=='C' || t=='F') {
+      r=130;g=70;b=35;
+      if(hz>(t=='F'?0.32f:0.46f)){r=225;g=195;b=145;}
+      else if(t=='F' && u>0.17f && u<0.83f){r=65;g=50;b=40;}
+    }
+    if(t=='H'){r=130;g=35;b=35;if(hz<0.25f && u>0.2f && u<0.8f){r=65;g=45;b=35;}}
+    if(t=='M'){r=55;g=85;b=130;if(hz>0.4f){r=100;g=155;b=185;}}
+    if(t=='K'){r=145;g=95;b=45;if(u<0.1f || u>0.9f || fr(hz*4)<0.1f){r=75;g=50;b=25;}}
+    if(t=='S'){r=85;g=60;b=40;if(fr(hz*6)<0.15f){r=220;g=185;b=125;}else if(fr(u*6)>0.2f){r=55+(int)(u*6)*22;g=85;b=135;}}
+    if(t=='#' && my==11 && mx==5 && hz<0.85f){r=30;g=130;b=85;}
+    return;
+  }
+  switch (t) {
+    case '1': {
+      r = 165; g = 70; b = 52;
+      int row = (int)(hz * 9);
+      if (fr(hz * 9) < 0.14f || fr(u * 4 + (row & 1) * 0.5f) < 0.07f) { r = 200; g = 180; b = 160; }
+      windowBlock(u, hz, mx, my, 2.0f, 0.45f, r, g, b);
+    } break;
+    case '2': {
+      r = 135; g = 135; b = 140;
+      if (fr(hz * 5) < 0.05f) { r = 110; g = 110; b = 115; }
+      windowBlock(u, hz, mx, my, 3.0f, 0.4f, r, g, b);
+    } break;
+    case '3': {
+      r = 70; g = 110; b = 160;
+      if (fr(u * 6) < 0.08f || fr(hz * 6) < 0.08f) { r = 40; g = 60; b = 90; }
+      else if (fr(u * 3 + hz) < 0.15f) { r = 120; g = 170; b = 220; }
+    } break;
+    case '4': {
+      r = 205; g = 175; b = 115;
+      if (hz > 0.55f && hz < 0.7f) { if (fr(u * 8) < 0.5f) { r = 200; g = 40; b = 40; } else { r = 240; g = 240; b = 240; } }
+      else if (hz < 0.5f && hz > 0.12f && fr(u * 2) > 0.1f && fr(u * 2) < 0.9f) { r = 90; g = 130; b = 160; }
+      else if (hz > 0.7f) windowBlock(u, hz, mx, my, 2.0f, 0.4f, r, g, b);
+    } break;
+    case 'D': {
+      r = 220; g = 215; b = 200;
+      if (hz < 0.2f) { r = 190; g = 40; b = 40; }
+      else if (hz < 0.6f && fr(u * 3) > 0.1f && fr(u * 3) < 0.9f) { r = 235; g = 235; b = 150; }
+      else if (hz > 0.65f && hz < 0.8f) { if (((int)(u * 12) + (int)(hz * 12)) & 1) { r = 20; g = 20; b = 20; } else { r = 245; g = 245; b = 245; } }
+      else if (hz >= 0.8f) { r = 200; g = 40; b = 40; }
+    } break;
+    case 'G': {
+      r = 110; g = 115; b = 120;
+      if (u > 0.15f && u < 0.85f && hz < 0.7f) { r = 70; g = 75; b = 80; if (fr(hz * 10) < 0.15f) { r = 50; g = 55; b = 60; } }
+      else if (hz > 0.85f) { if (fr(u * 6 + hz * 6) < 0.5f) { r = 240; g = 200; b = 30; } else { r = 30; g = 30; b = 30; } }
+    } break;
+    case 'B': {
+      r = 225; g = 220; b = 205;
+      if (hz > 1.25f) { r = 200; g = 170; b = 60; }
+      else if (u > 0.4f && u < 0.6f && hz < 0.6f) { r = 60; g = 40; b = 20; }
+      else if (fr(u * 5) < 0.22f) { r = 170; g = 165; b = 150; }
+    } break;
+    case 'P': {
+      r = 60; g = 80; b = 150;
+      if (hz > 0.5f && hz < 0.6f) { r = 240; g = 240; b = 250; }
+      else windowBlock(u, hz, mx, my, 3.0f, 0.5f, r, g, b);
+    } break;
+    case 'W': {
+      r = 150; g = 100; b = 60;
+      if (fr(u * 10) < 0.5f) { r = 130; g = 85; b = 50; }
+      if (u > 0.3f && u < 0.7f && hz < 0.7f) { r = 90; g = 90; b = 95; }
+    } break;
+    case 'T': {
+      r = 45; g = 125; b = 55;
+      if (fr(u * 5 + hz * 7) < 0.3f) { r = 30; g = 95; b = 40; }
+    } break;
+    default: {
+      r = 95; g = 95; b = 100;
+      if (fr(u * 4) < 0.05f) { r = 70; g = 70; b = 75; }
+    } break;
+  }
+}
+
+static void floorColor(float fx, float fy, int &r, int &g, int &b) {
+  int ix = (int)floorf(fx), iy = (int)floorf(fy);
+  if(indoors>=0) { bool light=(ix+iy)&1; r=light?210:95;g=light?195:90;b=light?170:85;return; }
+  r = 62; g = 62; b = 68;
+  if (ix <= 0 || iy <= 0 || ix >= CITY_SIZE - 1 || iy >= CITY_SIZE - 1) return;
+  if(cityPark(ix,iy) && !harbour(ix,iy) && ((ix&7)>=3 && (iy&7)>=3)) {
+    bool path=(ix&7)==3 || (iy&7)==3 || (ix&7)==5 || (iy&7)==5;
+    int grain=((int)(fx*12)^(int)(fy*12))&7;
+    r=path?183+grain:45+grain;g=path?165+grain:124+grain;b=path?134+grain:66+grain;return;
+  }
+  if(harbour(ix,iy)) {
+    if(pier(ix,iy)) {r=145;g=100;b=55;if(fr(fx*3)<0.08f){r=80;g=55;b=30;}}
+    else {float wave=sinf(fx*3+fy*2+millis()*0.0015f);r=15;g=90+(int)(wave*12);b=160+(int)(wave*18);}
+    return;
+  }
+  if(footpath(ix,iy)) {
+    r=165;g=160;b=150;
+    if(fr(fx)<0.06f || fr(fy)<0.06f){r=105;g=105;b=100;}
+    return;
+  }
+  int sx = ix & 7, sy = iy & 7;
+  if (sx >= 4 && sy >= 4) { r = 50 + ((ix + iy) & 1) * 8; g = 125; b = 55; return; }   // park grass
+  float lx = fx - (ix - sx), ly = fy - (iy - sy);
+  if (sx < 4 && sy >= 4) {                         // road running north-south
+    float o = fabsf(lx - 2.0f);
+    if (o > 1.85f) { r = g = b = 150; return; }    // curb
+    if (o < 0.05f && ((int)(fy * 2) & 1)) { r = 235; g = 200; b = 40; }
+  } else if (sy < 4 && sx >= 4) {                  // road running east-west
+    float o = fabsf(ly - 2.0f);
+    if (o > 1.85f) { r = g = b = 150; return; }
+    if (o < 0.05f && ((int)(fx * 2) & 1)) { r = 235; g = 200; b = 40; }
+  }
+}
+
+// ===================== GAME STATE =====================
+float px, py, pa, speed;
+bool inCar;
+int carCol, health, money, wanted, mission;
+float hurtT, wantedCool, loseT, regenAcc;
+enum { ST_PLAY, ST_DIALOG, ST_WASTED };
+int state;
+float stateT;
+const char* dlg;
+bool showMap = true;
+
+const int NPED = 22, NCAR = 10, NCOP = 3, NE = NPED + NCAR + NCOP;
+Ent ents[NE];
+
+static const uint8_t PAL[8][3] = {
+  {200, 40, 40}, {40, 90, 200}, {230, 200, 40}, {40, 160, 80},
+  {240, 240, 240}, {35, 35, 40}, {220, 120, 30}, {130, 60, 180}
+};
+static const int DX4[4] = {1, 0, -1, 0};
+static const int DY4[4] = {0, 1, 0, -1};
+
+static float rnd() { return random(10000) / 10000.0f; }
+
+static bool moveBy(float &x, float &y, float dx, float dy, float m) {
+  bool bl = false;
+  float nx = x + dx;
+  if (freeAt(nx + (dx > 0 ? m : -m), y)) x = nx; else if (dx != 0) bl = true;
+  float ny = y + dy;
+  if (freeAt(x, ny + (dy > 0 ? m : -m))) y = ny; else if (dy != 0) bl = true;
+  return bl;
+}
+
+static void spawnNear(int entityIndex, float minD, float maxD) {
+  Ent &e = ents[entityIndex];
+  for (int k = 0; k < 40; k++) {
+    float ang = rnd() * 2 * PI, d = minD + rnd() * (maxD - minD);
+    float x = px + cosf(ang) * d, y = py + sinf(ang) * d;
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    if (ix < 1 || iy < 1 || ix >= CITY_SIZE - 1 || iy >= CITY_SIZE - 1 || tile(ix, iy) != '.') continue;
+    if(harbour(ix,iy)) continue;
+  int sx = ix & 7, sy = iy & 7;
+    if (e.kind == PED) {
+      if(!footpath(ix,iy)) continue;
+      e.x = ix + 0.2f + rnd() * 0.6f; e.y = iy + 0.2f + rnd() * 0.6f;
+      e.a = rnd() * 2 * PI; e.t = rnd() * 2; e.spd = 0.5f + rnd() * 0.6f;
+    } else {
+      if (!(sx < 4 || sy < 4) || ix < 8 || iy < 8) continue;
+      int dir;
+      if (sx < 4 && sy >= 4) dir = (rnd() < 0.5f) ? 1 : 3;
+      else if (sy < 4 && sx >= 4) dir = (rnd() < 0.5f) ? 0 : 2;
+      else dir = (int)(rnd() * 4) & 3;
+      e.dir = dir;
+      if (DX4[dir] != 0) { e.y = (iy & ~7) + (dir == 0 ? 3.0f : 1.0f); e.x = ix + 0.5f; }
+      else               { e.x = (ix & ~7) + (dir == 1 ? 1.0f : 3.0f); e.y = iy + 0.5f; }
+      e.spd = 2.6f + rnd() * 1.4f;
+      e.parked = (e.kind == CAR) && rnd() < 0.3f;
+      e.a = dir * PI / 2;
+    }
+    e.alive = true; e.lastTx = -1; e.lastTy = -1;
+    return;
+  }
+  e.alive = false; e.t = 0.5f;   // try again soon
+}
+
+static void updatePed(int entityIndex, float dt) {
+  Ent &e = ents[entityIndex];
+  e.t -= dt;
+  if (e.t <= 0) { e.a = rnd() * 2 * PI; e.t = 1 + rnd() * 3; e.spd = (rnd() < 0.3f) ? 0 : 0.5f + rnd() * 0.6f; }
+  float nx=e.x+cosf(e.a)*e.spd*dt, ny=e.y+sinf(e.a)*e.spd*dt;
+  if(!footpath((int)floorf(nx),(int)floorf(ny))) {e.a+=PI/2;e.t=0;return;}
+  if (moveBy(e.x, e.y, nx-e.x, ny-e.y, 0.15f)) e.t = 0;
+}
+
+static void updateCar(int entityIndex, float dt) {
+  Ent &e = ents[entityIndex];
+  if (e.parked) return;
+  int d = e.dir;
+  if (!freeAt(e.x + DX4[d] * 0.8f, e.y + DY4[d] * 0.8f)) {     // blocked: pick a new direction
+    static const int tryR[3] = {1, 3, 2};
+    for (int i = 0; i < 3; i++) {
+      int nd = (d + tryR[i]) & 3;
+      if (freeAt(e.x + DX4[nd] * 0.8f, e.y + DY4[nd] * 0.8f)) { e.dir = nd; break; }
+    }
+    return;
+  }
+  e.x += DX4[d] * e.spd * dt; e.y += DY4[d] * e.spd * dt;
+  float k = fminf(1.0f, 5 * dt);                                // keep to the lane
+  if (DX4[d] != 0) { float ty = ((int)e.y & ~7) + (d == 0 ? 3.0f : 1.0f); if (freeAt(e.x, ty)) e.y += (ty - e.y) * k; }
+  else             { float tx = ((int)e.x & ~7) + (d == 1 ? 1.0f : 3.0f); if (freeAt(tx, e.y)) e.x += (tx - e.x) * k; }
+  int tx = (int)e.x, ty = (int)e.y;
+  if (tx != e.lastTx || ty != e.lastTy) {                        // maybe turn at crossings
+    e.lastTx = tx; e.lastTy = ty;
+    if ((tx & 7) < 4 && (ty & 7) < 4 && rnd() < 0.4f) {
+      int nd = (e.dir + (rnd() < 0.5f ? 1 : 3)) & 3;
+      if (freeAt(e.x + DX4[nd] * 1.6f, e.y + DY4[nd] * 1.6f)) e.dir = nd;
+    }
+  }
+}
+
+static void updateCop(int entityIndex, float dt) {
+  Ent &e = ents[entityIndex];
+  if (wanted <= 0) { e.spd = 3.2f; e.parked = false; updateCar(entityIndex, dt); return; }
+  float dx = px - e.x, dy = py - e.y, d = sqrtf(dx * dx + dy * dy) + 1e-4f;
+  e.a = atan2f(dy, dx);
+  int k = (int)roundf(e.a / (PI / 2)); e.dir = ((k % 4) + 4) % 4;
+  float sp = (d > 1.2f) ? (3.8f + wanted * 0.7f) : 0;
+  e.spd = sp;
+  moveBy(e.x, e.y, dx / d * sp * dt, dy / d * sp * dt, 0.3f);
+  if (d < 0.95f && hurtT <= 0) { health -= inCar ? 6 : 10; hurtT = 0.6f; }
+}
+
+static void updateEnts(float dt) {
+  for (int i = 0; i < NE; i++) {
+    Ent &e = ents[i];
+    if (!e.alive) { e.t -= dt; if (e.t <= 0) spawnNear(i, 9, 16); continue; }
+    float dx = e.x - px, dy = e.y - py;
+    if (dx * dx + dy * dy > 26 * 26) { if (e.kind == COP && wanted > 0) spawnNear(i, 16, 22); else spawnNear(i, 9, 16); continue; }
+    if (e.kind == PED) updatePed(i, dt); else if (e.kind == CAR) updateCar(i, dt); else updateCop(i, dt);
+    dx = e.x - px; dy = e.y - py;
+    float d = sqrtf(dx * dx + dy * dy) + 1e-4f;
+    if (e.kind == PED) {
+      if (inCar && fabsf(speed) > 2.0f && d < 0.8f) {          // knocked away
+        e.alive = false; e.t = 3;
+        if (wantedCool <= 0) { if (wanted < 3) wanted++; wantedCool = 3; }
+      }
+    } else if (d < 0.85f) {
+      if (inCar) {
+        if (fabsf(speed) > 1.0f) { speed *= -0.3f; if (hurtT <= 0 && e.kind == CAR) { health -= 4; hurtT = 0.5f; } }
+        float nx = px - dx / d * 0.12f, ny = py - dy / d * 0.12f;
+        if (freeAt(nx, ny)) { px = nx; py = ny; }
+      } else if (e.kind == CAR && e.spd > 1.0f && !e.parked && d < 0.7f && hurtT <= 0) { health -= 12; hurtT = 0.7f; }
+    }
+  }
+}
+
+// ===================== STORY =====================
+static const char D_INTRO[] = "PORT CITY. 9 PM.|YOU ARE JACK. YOU OWE BIG TONY|$500 AND HE WANTS TO TALK.|MEET HIM AT THE DINER.";
+static const char D_DINER[] = "TONY: JACK! GOOD. I NEED WHEELS.|FIND ANY CAR AND TAKE IT.|WALK UP TO ONE AND PRESS THE|JOYSTICK BUTTON.";
+static const char D_CAR[]   = "TONY CALLS: NICE RIDE.|BRING IT TO MO AT THE GARAGE.|HE WILL PAY YOU FOR IT.";
+static const char D_GARAGE[] = "MO: THIS CAR IS HOT! HERE IS $300.|TONY HAS ONE LAST JOB FOR YOU.|ROB THE BANK. GO FAST.";
+static const char D_BANK[]  = "YOU GRAB THE CASH! $5000!|ALARMS! COPS EVERYWHERE!|LOSE THEM. STAY FAR AWAY.";
+static const char D_HEAT[]  = "THE HEAT IS GONE.|TONY'S BOAT WAITS AT THE DOCKS.|GO GO GO.";
+static const char D_END[]   = "YOU MADE IT! DEBT PAID, JACK.|PORT CITY IS BEHIND YOU.|THE END. FREE ROAM CONTINUES.";
+
+static void openDialog(const char* t) { dlg = t; state = ST_DIALOG; }
+
+static bool missionTarget(float &tx, float &ty) {
+  if(!storyMode) return false;
+  switch (mission) {
+    case 1: tx = 9.5f;  ty = 12.5f; return true;   // diner
+    case 3: tx = 25.5f; ty = 20.5f; return true;   // garage
+    case 4: tx = 41.5f; ty = 36.5f; return true;   // bank
+    case 6: tx = 49.5f; ty = 52.5f; return true;   // docks
+    case 7: tx = 73.5f; ty = 20.5f; return true;
+    case 8: tx = 97.5f; ty = 36.5f; return true;
+    case 9: tx = 73.5f; ty = 60.5f; return true;
+    case 10: tx = 89.5f; ty = 84.5f; return true;
+    case 11: tx = 113.5f; ty = 100.5f; return true;
+    case 12: tx = 105.5f; ty = 68.5f; return true;
+    default: return false;
+  }
+}
+
+static const char* missionText() {
+  if(!storyMode) return "FREE MODE - EXPLORE THE PORT";
+  switch (mission) {
+    case 1: return "GO TO THE DINER";
+    case 2: return "STEAL A CAR (PRESS BUTTON)";
+    case 3: return "DRIVE IT TO MO'S GARAGE";
+    case 4: return "ROB THE BANK";
+    case 5: return "LOSE THE COPS!";
+    case 6: return "REACH THE DOCKS";
+    case 7: return "PALACE COURIER";
+    case 8: return "DRIVE TO SKYLINE TOWER";
+    case 9: return "SUNSET HOTEL DELIVERY";
+    case 10: return "REACH PARK RANGER";
+    case 11: return "FIND PARK LOOKOUT";
+    case 12: return "RETURN TO PORT TERMINAL";
+    default: return "FREE ROAM";
+  }
+}
+
+static void updateMission() {
+  if(!storyMode) return;
+  float tx, ty;
+  bool has = missionTarget(tx, ty);
+  float d = has ? sqrtf((tx - px) * (tx - px) + (ty - py) * (ty - py)) : 1e9f;
+  switch (mission) {
+    case 1: if (d < 1.8f) { mission = 2; openDialog(D_DINER); } break;
+    case 2: if (inCar) { mission = 3; openDialog(D_CAR); } break;
+    case 3: if (d < 2.0f && inCar) { mission = 4; money += 300; openDialog(D_GARAGE); } break;
+    case 4: if (d < 1.8f) { mission = 5; money += 5000; wanted = 3; loseT = 0; openDialog(D_BANK); } break;
+    case 5: if (wanted == 0) { mission = 6; openDialog(D_HEAT); } break;
+    case 6: if (d < 2.0f) { mission = 7; openDialog("DEBT PAID! NEW JOBS UNLOCKED.|TAKE A PARCEL TO CIVIC PALACE.|FOLLOW THE GOLD MARKER."); } break;
+    case 7: if (d < 2.0f) { mission = 8; money += 400; openDialog("PALACE DELIVERY COMPLETE.|DRIVE TO SKYLINE TOWER."); } break;
+    case 8: if (d < 2.0f && inCar) { mission = 9; money += 500; openDialog("TOWER PICKUP COMPLETE.|DELIVER TO SUNSET HOTEL."); } break;
+    case 9: if (d < 2.0f) { mission = 10; money += 600; openDialog("HOTEL DELIVERY COMPLETE.|RANGER NEEDS PARK SUPPLIES."); } break;
+    case 10: if (d < 2.0f) { mission = 11; money += 400; openDialog("SUPPLIES RECEIVED!|VISIT THE PARK LOOKOUT.|KEEP TO THE CLEAR ROADS."); } break;
+    case 11: if (d < 2.0f) { mission = 12; money += 600; openDialog("LOOKOUT FOUND!|FINAL DELIVERY: PORT TERMINAL."); } break;
+    case 12: if (d < 2.0f) { mission = 13; money += 1000; openDialog(D_END); } break;
+  }
+}
+
+// ===================== PLAYER =====================
+static void respawnAll() {
+  for (int i = 0; i < NE; i++) { ents[i].alive = false; spawnNear(i, 4, 18); }
+}
+
+static void newGame() {
+  indoors=-1;
+  px = 1.5f; py = 11.5f; pa = -PI / 2; speed = 0; inCar = false;
+  health = 100; money = 20; wanted = 0; mission = 1;
+  hurtT = 0; wantedCool = 0; loseT = 0; regenAcc = 0;
+  respawnAll();
+  if(storyMode) openDialog(D_INTRO); else state=ST_PLAY;
+}
+
+static void tryEnterCar() {
+  int best = -1; float bd = 1.8f;
+  for (int i = 0; i < NE; i++) {
+    if (ents[i].kind != CAR || !ents[i].alive) continue;
+    float dx = ents[i].x - px, dy = ents[i].y - py, d = sqrtf(dx * dx + dy * dy);
+    if (d < bd) { bd = d; best = i; }
+  }
+  if (best < 0) return;
+  Ent &e = ents[best];
+  inCar = true; carCol = e.col; speed = 0;
+  px = e.x; py = e.y;
+  pa = e.dir * PI / 2;
+  e.alive = false; e.t = 4;
+}
+
+static void exitCar() {
+  int slot = -1;
+  for (int i = 0; i < NE; i++) if (ents[i].kind == CAR && !ents[i].alive) { slot = i; break; }
+  if (slot < 0) {                                      // reuse the farthest car
+    float bd = -1;
+    for (int i = 0; i < NE; i++) if (ents[i].kind == CAR) {
+      float dx = ents[i].x - px, dy = ents[i].y - py, d = dx * dx + dy * dy;
+      if (d > bd) { bd = d; slot = i; }
+    }
+  }
+  Ent &e = ents[slot];
+  e.x = px; e.y = py; e.col = carCol; e.alive = true; e.parked = true; e.spd = 0;
+  e.dir = ((int)roundf(pa / (PI / 2)) % 4 + 4) % 4;
+  float ox = -sinf(pa) * 0.9f, oy = cosf(pa) * 0.9f;
+  if (freeAt(px + ox, py + oy)) { px += ox; py += oy; }
+  else if (freeAt(px - ox, py - oy)) { px -= ox; py -= oy; }
+  inCar = false; speed = 0;
+}
+
+// ===================== INPUT =====================
+static char pressed[17];
+static void scanKeys() {
+  int n = 0;
+  for (int r = 0; r < 4; r++) {
+    for (int i = 0; i < 4; i++) pinMode(rowPins[i], INPUT);
+    digitalWrite(rowPins[r], LOW);
+    pinMode(rowPins[r], OUTPUT);
+    delayMicroseconds(10);
+    for (int c = 0; c < 4; c++) if (digitalRead(colPins[c]) == LOW) pressed[n++] = keymap[r][c];
+  }
+  pressed[n] = 0;
+}
+static bool key(char k) { for (int i = 0; pressed[i]; i++) if (pressed[i] == k) return true; return false; }
+
+// Capture the real resting centre at startup; leave the stick released.
+static int joyCenter[2] = {2048, 2048};
+static float joyFiltered[2] = {0, 0};
+static void calibrateJoystick() {
+  long sums[2] = {0, 0};
+  for (int i = 0; i < 64; ++i) {
+    sums[0] += analogRead(JOY_X); sums[1] += analogRead(JOY_Y);
+    delay(2);
+  }
+  for (int i = 0; i < 2; ++i) {
+    int c = sums[i] / 64;
+    joyCenter[i] = (c > 700 && c < 3400) ? c : 2048;
+  }
+}
+static float axis(int pin, bool inv) {
+  int i = pin == JOY_X ? 0 : 1;
+  int total = 0;
+  for (int n = 0; n < 4; ++n) total += analogRead(pin);
+  int v = total / 4 - joyCenter[i];
+  const int dead = 90; // about 4 percent of travel, not a large dead zone
+  float f = 0;
+  if (abs(v) > dead) {
+    float range = v > 0 ? 4095 - joyCenter[i] : joyCenter[i];
+    f = (abs(v) - dead) / (range - dead);
+    f = fminf(1.0f, f);
+    if (v < 0) f = -f;
+  }
+  joyFiltered[i] += 0.4f * (f - joyFiltered[i]);
+  if (f == 0 && fabsf(joyFiltered[i]) < 0.008f) joyFiltered[i] = 0;
+  return inv ? -joyFiltered[i] : joyFiltered[i];
+}
+
+static int nearbyDoor() {
+  if(inCar || indoors>=0) return -1;
+  for(int i=0;i<10;i++) {
+    float dx=venues[i].bx*8+5.5f, dy=venues[i].by*8+3.4f;
+    if(fabsf(px-dx)<0.85f && fabsf(py-dy)<0.85f) return i;
+  }
+  return -1;
+}
+static bool useDoor() {
+ if(inCar) return false;
+ if(indoors>=0) {
+   if(fabsf(px-5.5f)<1.3f && py>9.0f) {
+     indoors=-1; px=outsideX;py=outsideY;pa=outsideA;speed=0;return true;
+   }
+ } else {
+   int i=nearbyDoor();
+   if(i>=0) {
+     outsideX=px;outsideY=py;outsideA=pa;
+     indoors=i;px=5.5f;py=9.8f;pa=-PI/2;speed=0;return true;
+   }
+ }
+ return false;
+}
+static void updatePlayer(float dt, float jx, float jy, bool actEdge, char*) {
+  float fwd = -jy; if (key('2')) fwd += 1; if (key('8')) fwd -= 1;
+  if (fwd > 1) fwd = 1; if (fwd < -1) fwd = -1;
+  float turn = jx; if (key('4')) turn -= 1; if (key('6')) turn += 1;
+  float strafe = 0; if (key('1')) strafe -= 1; if (key('3')) strafe += 1;
+  if (!inCar) {
+    pa += turn * 2.3f * dt;
+    float dx = (cosf(pa) * fwd - sinf(pa) * strafe) * 2.4f * dt;
+    float dy = (sinf(pa) * fwd + cosf(pa) * strafe) * 2.4f * dt;
+    moveBy(px, py, dx, dy, 0.2f);
+    if (actEdge && !useDoor() && indoors<0) tryEnterCar();
+  } else {
+    // Stick position requests a speed, rather than endlessly adding throttle.
+    // Half travel now requests half speed instead of eventually reaching full speed.
+    float targetSpeed = fwd * (fwd >= 0 ? 9.0f : 3.0f);
+    float rate = (speed * targetSpeed < 0 || fabsf(targetSpeed) < fabsf(speed)) ? 12.0f : 7.0f;
+    float step = rate * dt;
+    if (speed < targetSpeed) speed = fminf(targetSpeed, speed + step);
+    else speed = fmaxf(targetSpeed, speed - step);
+    float sf = speed / 4; if (sf > 1) sf = 1; if (sf < -1) sf = -1;
+    pa += turn * 1.9f * dt * sf;
+    bool bl = moveBy(px, py, cosf(pa) * speed * dt, sinf(pa) * speed * dt, 0.3f);
+    if (bl) {
+      if (fabsf(speed) > 3.5f && hurtT <= 0) { health -= (int)fabsf(speed); hurtT = 0.5f; }
+      speed *= -0.3f;
+    }
+    if (actEdge && fabsf(speed) < 2.5f) exitCar();
+  }
+}
+
+// ===================== RENDERING =====================
+static float zbuf[NC], rdx[NC], rdy[NC], rcs[NC];
+
+static float castRay(float rx, float ry, int &side, int &hx, int &hy) {
+  int mx = (int)floorf(px), my = (int)floorf(py);
+  float ddx = fabsf(rx) < 1e-6f ? 1e30f : fabsf(1.0f / rx);
+  float ddy = fabsf(ry) < 1e-6f ? 1e30f : fabsf(1.0f / ry);
+  int stepx, stepy; float sdx, sdy;
+  if (rx < 0) { stepx = -1; sdx = (px - mx) * ddx; } else { stepx = 1; sdx = (mx + 1.0f - px) * ddx; }
+  if (ry < 0) { stepy = -1; sdy = (py - my) * ddy; } else { stepy = 1; sdy = (my + 1.0f - py) * ddy; }
+  float dist = 0;
+  for (int i = 0; i < 64; i++) {
+    if (sdx < sdy) { if (sdx > MAXD) return 1e9f; mx += stepx; side = 0; dist = sdx; sdx += ddx; }
+    else           { if (sdy > MAXD) return 1e9f; my += stepy; side = 1; dist = sdy; sdy += ddy; }
+    if (tile(mx, my) != '.') { hx = mx; hy = my; return dist; }
+  }
+  return 1e9f;
+}
+
+static void renderWorld() {
+  for (int c = 0; c < NC; c++) {
+    float off = ((c + 0.5f) / NC - 0.5f) * FOV, ang = pa + off;
+    rdx[c] = cosf(ang); rdy[c] = sinf(ang); rcs[c] = cosf(off);
+  }
+  for (int y = 0; y < H / 2; y++) {               // sky
+    int t = y * 256 / (H / 2);
+    uint16_t col = pack(70 + ((FOGR - 70) * t >> 8), 120 + ((FOGG - 120) * t >> 8), 200 + ((FOGB - 200) * t >> 8));
+    if(indoors>=0) col=pack(104,100,94);
+    uint16_t* p = &fb[y * W]; for (int i = 0; i < W; i++) p[i] = col;
+  }
+  for (int y = H / 2; y < H; y++) {               // floor
+    float rd = (y == H / 2) ? 1000.0f : (H * 0.5f) / (y - H / 2);
+    float t = rd / MAXD; if (t > 1) t = 1;
+    int ti = (int)(t * t * 256);
+    for (int c = 0; c < NC; c++) {
+      float k = rd / rcs[c];
+      int r, g, b; floorColor(px + rdx[c] * k, py + rdy[c] * k, r, g, b);
+      uint16_t col = pack((r * (256 - ti) + FOGR * ti) >> 8, (g * (256 - ti) + FOGG * ti) >> 8, (b * (256 - ti) + FOGB * ti) >> 8);
+      fb[y * W + c * 2] = col; fb[y * W + c * 2 + 1] = col;
+    }
+  }
+  for (int c = 0; c < NC; c++) {                  // walls
+    int side = 0, hx = 0, hy = 0;
+    float td = castRay(rdx[c], rdy[c], side, hx, hy);
+    if (td >= MAXD) { zbuf[c] = 1e9f; continue; }
+    float d = td * rcs[c]; if (d < 0.08f) d = 0.08f;
+    zbuf[c] = d;
+    char t = tile(hx, hy);
+    float ppu = H / d;
+    int bottom = H / 2 + (int)(ppu * 0.5f);
+    int top = bottom - (int)(ppu * wallHeight(t));
+    float wx = side == 0 ? py + rdy[c] * td : px + rdx[c] * td;
+    float u = wx - floorf(wx);
+    float ft = d / MAXD; int ti = (int)(ft * ft * 256); if (ti > 256) ti = 256;
+    int sh = side ? 190 : 256;
+    int y0 = imax(top, 0), y1 = imin(bottom, H);
+    for (int y = y0; y < y1; y++) {
+      float hz = (bottom - y - 0.5f) / ppu;
+      int r, g, b; wallTex(t, u, hz, hx, hy, r, g, b);
+      r = (r * sh) >> 8; g = (g * sh) >> 8; b = (b * sh) >> 8;
+      uint16_t col = pack((r * (256 - ti) + FOGR * ti) >> 8, (g * (256 - ti) + FOGG * ti) >> 8, (b * (256 - ti) + FOGB * ti) >> 8);
+      fb[y * W + c * 2] = col; fb[y * W + c * 2 + 1] = col;
+    }
+  }
+}
+
+static float vehicleView = 0;
+// returns 0xRRGGBB or -1 for transparent
+static int spritePix(int kind, int col, float rel, float v, int y) {
+  float a = fabsf(rel);
+  int cr = PAL[col & 7][0], cg = PAL[col & 7][1], cb = PAL[col & 7][2];
+  switch (kind) {
+    case SEATED:
+      if(v<0.25f && a<0.22f) return v<0.08f?0x352519:0xE6BE96;
+      if(v>=0.25f && v<0.7f && a<0.4f) return (cr<<16)|(cg<<8)|cb;
+      if(v>=0.7f && a<0.43f) return 0x28325A;
+      return -1;
+    case PED:
+      if (v < 0.2f && a < 0.18f) return (v < 0.07f) ? 0x322319 : 0xE6BE96;
+      if (v >= 0.2f && v < 0.6f && a < 0.36f) return (cr << 16) | (cg << 8) | cb;
+      if (v >= 0.6f && a < 0.3f && a > 0.04f) return 0x28325A;
+      return -1;
+    case CAR: case COP: {
+      bool cop = (kind == COP);
+      bool sideView = fabsf(sinf(vehicleView)) > 0.65f;
+      if (sideView) {
+        if (v > 0.70f && v < 0.98f && (fabsf(rel - 0.32f) < 0.10f || fabsf(rel + 0.32f) < 0.10f))
+          return v > 0.78f && v < 0.89f ? 0x777780 : 0x141418;
+        if (v > 0.38f && v < 0.79f && a < 0.49f) {
+          if (v > 0.66f && v < 0.70f) return 0x303038;
+          if (a < 0.03f && v < 0.62f) return 0x303038; // door seam
+          if (a > 0.43f && v < 0.53f) return rel > 0 ? 0xFFF4BB : 0xDD2525;
+          return cop ? 0xE6E6EB : (cr << 16) | (cg << 8) | cb;
+        }
+        if (v > 0.08f && v <= 0.38f && a < 0.27f + v * 0.25f) {
+          if (cop && v < 0.16f) return ((millis() / 150) & 1) ? 0x2255FF : 0xFF2222;
+          if (v > 0.15f && a > 0.025f && a < 0.25f) return 0x719DB8;
+          return cop ? 0xEEEEEE : (cr << 16) | (cg << 8) | cb;
+        }
+        return -1;
+      }
+      if (v > 0.78f && a > 0.28f && a < 0.46f) return 0x141414;                 // wheels
+      if (v >= 0.4f && v < 0.85f && a < 0.5f) {                                   // lower body
+        if (cop) return (v > 0.6f && v < 0.75f) ? 0x1E1E28 : 0xE6E6EB;
+        if (v > 0.45f && v < 0.55f && a > 0.38f) return 0xFF2828;                 // tail lights
+        return (cr << 16) | (cg << 8) | cb;
+      }
+      if (v < 0.4f && a < 0.34f) {                                                // cabin
+        if (cop && v < 0.1f && a < 0.2f) return (((millis() / 150) & 1) ^ (rel > 0)) ? 0x0050FF : 0xFF1E1E;
+        if (v > 0.08f && a < 0.3f) return 0x506E8C;                               // glass
+        return cop ? 0xE6E6EB : ((cr << 16) | (cg << 8) | cb);
+      }
+      return -1;
+    }
+    default:                                                                      // mission marker
+      if (y & 1) return -1;
+      return (a < 0.15f) ? 0xFFF08C : 0xFFD83C;
+  }
+}
+
+static void drawBillboard(float wx, float wy, int kind, int col) {
+  float dx = wx - px, dy = wy - py, d = sqrtf(dx * dx + dy * dy);
+  float a = atan2f(dy, dx) - pa;
+  while (a > PI) a -= 2 * PI;
+  while (a < -PI) a += 2 * PI;
+  if (fabsf(a) > FOV * 0.5f + 0.35f) return;
+  float dist = d * cosf(a);
+  if (dist < 0.2f || dist > MAXD) return;
+  float hU, wU;
+  if (kind == SEATED) {hU=0.65f;wU=0.36f;} else if (kind == PED) { hU = 0.7f; wU = 0.28f; } else if (kind == MARK) { hU = 3.0f; wU = 0.5f; } else { hU = 0.5f; wU = fabsf(sinf(vehicleView)) > 0.65f ? 1.55f : 0.95f; }
+  float ppu = H / dist;
+  int sh = imax((int)(ppu * hU), 2), sw = imax((int)(ppu * wU), 2);
+  int cx = (int)((0.5f + a / FOV) * W);
+  int bottom = H / 2 + (int)(ppu * 0.5f), top = bottom - sh;
+  float ft = dist / MAXD; int ti = (int)(ft * ft * 256); if (ti > 256) ti = 256;
+  for (int x = cx - sw / 2; x < cx + sw / 2; x++) {
+    if (x < 0 || x >= W || zbuf[x / COLW] < dist) continue;
+    float rel = (x - cx) / (float)sw;
+    for (int y = imax(top, 0); y < imin(bottom, H); y++) {
+      int c = spritePix(kind, col, rel, (y - top) / (float)sh, y);
+      if (c < 0) continue;
+      int r = c >> 16, g = (c >> 8) & 255, b = c & 255;
+      fb[y * W + x] = pack((r * (256 - ti) + FOGR * ti) >> 8, (g * (256 - ti) + FOGG * ti) >> 8, (b * (256 - ti) + FOGB * ti) >> 8);
+    }
+  }
+}
+
+struct SRef { float d, x, y; uint8_t kind, col; float heading; };
+static void renderSprites() {
+  SRef list[NE + 1]; int n = 0;
+  for (int i = 0; i < NE; i++) {
+    if (!ents[i].alive) continue;
+    float dx = ents[i].x - px, dy = ents[i].y - py;
+    list[n++] = { dx * dx + dy * dy, ents[i].x, ents[i].y, ents[i].kind, ents[i].col, ents[i].a };
+  }
+  float tx, ty;
+  if (missionTarget(tx, ty)) list[n++] = { (tx - px) * (tx - px) + (ty - py) * (ty - py), tx, ty, MARK, 0 };
+  for (int i = 1; i < n; i++) {                   // far to near
+    SRef s = list[i]; int j = i - 1;
+    while (j >= 0 && list[j].d < s.d) { list[j + 1] = list[j]; j--; }
+    list[j + 1] = s;
+  }
+  for (int i = 0; i < n; i++) {
+    vehicleView = list[i].heading - atan2f(py - list[i].y, px - list[i].x);
+    drawBillboard(list[i].x, list[i].y, list[i].kind, list[i].col);
+  }
+}
+
+static void drawMinimap() {
+  const int S = 32, ox = W - S - 2, oy = 2;
+  fillRect(ox - 1, oy - 1, S + 2, S + 2, pack(0, 0, 0));
+  int cx = (int)floorf(px), cy = (int)floorf(py);
+  for (int j = 0; j < S; j++) for (int i = 0; i < S; i++) {
+    int tx = cx + i - S / 2, ty = cy + j - S / 2;
+    if (tx < 0 || ty < 0 || tx >= CITY_SIZE || ty >= CITY_SIZE) continue;
+    uint16_t c;
+    if (tile(tx, ty) == '.') c = ((tx & 7) >= 4 && (ty & 7) >= 4) ? pack(40, 110, 45) : pack(75, 75, 82);
+    else c = pack(150, 150, 160);
+    if(indoors<0 && footpath(tx,ty)) c=pack(175,170,155);
+    if(indoors<0 && venueAt(tx,ty)>=0 && (tx&7)>=4 && (ty&7)>=4 &&
+       ((tx&7)==4 || (tx&7)==7 || (ty&7)==4 || (ty&7)==7)) c=pack(255,200,50);
+    if(indoors<0 && harbour(tx,ty)) c=pier(tx,ty)?pack(145,100,55):pack(15,90,170);
+    fb[(oy + j) * W + ox + i] = c;
+  }
+  if (wanted > 0) for (int i = 0; i < NE; i++) if (ents[i].kind == COP && ents[i].alive) {
+    int x = (int)(ents[i].x - px) + S / 2, y = (int)(ents[i].y - py) + S / 2;
+    if (x >= 0 && y >= 0 && x < S && y < S) fillRect(ox + x, oy + y, 2, 2, ((millis() / 200) & 1) ? pack(60, 100, 255) : pack(255, 40, 40));
+  }
+  float tx, ty;
+  if (missionTarget(tx, ty)) {
+    int x = (int)(tx - px) + S / 2, y = (int)(ty - py) + S / 2;
+    x = imax(1, imin(S - 3, x)); y = imax(1, imin(S - 3, y));
+    fillRect(ox + x, oy + y, 3, 3, pack(255, 230, 40));
+  }
+  fillRect(ox + S / 2 - 1, oy + S / 2 - 1, 3, 3, pack(255, 40, 40));
+  fillRect(ox + S / 2 + (int)(cosf(pa) * 4), oy + S / 2 + (int)(sinf(pa) * 4), 1, 1, pack(255, 255, 255));
+}
+
+static void drawHud() {
+  uint16_t white = pack(255, 255, 255);
+  if (inCar) {
+    const uint16_t trim=pack(45,49,57), dark=pack(21,24,31);
+    fillRect(0,0,W,5,dark);
+    for(int y=5;y<96;y+=2) {
+      int edge=4+(90-y)/7;
+      fillRect(0,y,edge,2,trim); fillRect(W-edge,y,edge,2,trim);
+    }
+    fillRect(64,5,32,9,dark);fillRect(67,7,26,4,pack(98,133,155));
+    fillRect(0,97,W,23,dark);fillRect(0,97,W,2,trim);
+    fillRect(91,103,32,4,trim);fillRect(94,104,26,1,pack(105,110,117));
+    for(int y=-16;y<=16;y+=2) for(int x=-16;x<=16;x+=2) {
+      int d=x*x+y*y;
+      if((d>=120 && d<=270) || (d<120 && (abs(y)<=2 || abs(x)<=2 && y>0)))
+        fillRect(38+x,102+y,2,2,d>=205?pack(114,104,99):pack(58,54,54));
+    }
+    char sb[14]; snprintf(sb,sizeof(sb),"%d KMH",(int)(fabsf(speed)*18));
+    text(62,109,sb,pack(100,255,165));
+  }
+  fillRect(1, 1, 42, 6, pack(60, 0, 0));          // health
+  fillRect(2, 2, imax(0, imin(40, health * 40 / 100)), 4, pack(0, 200, 0));
+  char mb[16]; snprintf(mb, sizeof(mb), "$%d", money);
+  fillRect(1, 9, 4 * (int)strlen(mb) + 1, 7, pack(0, 0, 0)); text(2, 10, mb, pack(120, 255, 120));
+  for (int i = 0; i < 3; i++) text(2 + i * 5, 18, "*", i < wanted ? pack(255, 220, 0) : pack(70, 70, 70));
+  const char* district = px >= 80 && py >= 72 ? "FOUNTAIN PARK" :
+    px >= 96 && py >= 64 ? "PORT TERMINAL" :
+    px >= 64 && py >= 48 ? "SUNSET HOTEL" :
+    px >= 88 ? "SKYLINE TOWER" : px >= 64 ? "CIVIC PALACE" : "OLD PORT CITY";
+  text(2, 27, district, pack(255, 240, 180));
+  if(indoors>=0) {
+    fillRect(0,24,W,14,pack(15,20,25));
+    text(2,26,venues[indoors].name,pack(255,225,130));
+    text(2,33,"GREEN DOOR: A TO EXIT",white);
+  } else if (showMap) drawMinimap();
+  fillRect(0, H - 9, W, 9, pack(0, 0, 0));        // mission strip
+  text(2, H - 7, indoors>=0 ? "B MENU  A INTERACT" : nearbyDoor()>=0 ? "A: ENTER BUILDING" : missionText(), white);
+  float tx, ty;
+  if (indoors<0 && nearbyDoor()<0 && missionTarget(tx, ty)) {
+    char db[12]; snprintf(db, sizeof(db), "%dM", (int)(sqrtf((tx - px) * (tx - px) + (ty - py) * (ty - py)) * 10));
+    text(W - 4 * (int)strlen(db) - 2, H - 7, db, pack(255, 230, 40));
+  }
+}
+
+static void drawDialog() {
+  int lines = 1; for (const char* p = dlg; *p; p++) if (*p == '|') lines++;
+  int bh = lines * 7 + 8, by = H - bh - 12;
+  fillRect(4, by, W - 8, bh, pack(10, 10, 40));
+  fillRect(4, by, W - 8, 1, pack(255, 255, 255)); fillRect(4, by + bh - 1, W - 8, 1, pack(255, 255, 255));
+  fillRect(4, by, 1, bh, pack(255, 255, 255));    fillRect(W - 5, by, 1, bh, pack(255, 255, 255));
+  char buf[44]; int n = 0, ly = by + 4;
+  for (const char* p = dlg;; p++) {
+    if (*p == '|' || *p == 0) {
+      buf[n] = 0; text(8, ly, buf, pack(255, 255, 255)); ly += 7; n = 0;
+      if (*p == 0) break;
+    } else if (n < 42) buf[n++] = *p;
+  }
+  if ((millis() / 400) & 1) text(W - 14, by + bh - 7, ">", pack(255, 230, 40));
+}
+
+static void render() {
+  renderWorld();
+  if(indoors<0) renderSprites();
+  else if(venues[indoors].style==0 || venues[indoors].style==5) {
+    // Seated customers remain at their chairs, not wandering outside.
+    drawBillboard(8.5f,5.5f,SEATED,1);
+    drawBillboard(2.5f,5.5f,SEATED,3);
+    drawBillboard(8.5f,8.5f,SEATED,6);
+    drawBillboard(2.5f,8.5f,SEATED,0);
+  }
+  drawHud();
+  if (state == ST_DIALOG) drawDialog();
+  if (state == ST_WASTED) { fillRect(0, 48, W, 30, pack(0, 0, 0)); textS(44, 56, "WASTED", pack(255, 30, 30), 3); }
+}
+
+// Original pocket street racer: perspective road plus raycast city walls.
+static bool offroad=false;
+static float ox=3.5f, oy=3.5f, oa=0, ov=0, courseTime=0;
+static int checkpoint=0;
+static float offroadTilt=0;
+static int raceLap=0;
+static float nitro=100;
+static bool raceFinished=false;
+static const float gates[6][2]={{14.5f,3.5f},{27.5f,9.5f},{26.5f,25.5f},{15.5f,27.5f},{3.5f,22.5f},{3.5f,3.5f}};
+static int terrain(int x,int y) {
+  if(x<1||y<1||x>30||y>30)return 1;
+  // Closed asphalt circuit around a solid city block.
+  if(x<6||x>25||y<6||y>25)return 0;
+  return 1;
+}
+static void startOffroad() {offroad=true;ox=3.5f;oy=3.5f;oa=0;ov=0;checkpoint=0;courseTime=0;offroadTilt=0;raceLap=0;nitro=100;raceFinished=false;}
+static void offroadFrame(float dt,float steer,float throttle) {
+  if(!raceFinished)courseTime+=dt;
+  bool boost=key('A')&&nitro>0&&throttle<-.15f&&!raceFinished;
+  nitro=constrain(nitro+(boost?-32.0f:12.0f)*dt,0.0f,100.0f);
+  ov+=(-throttle*(boost?10.0f:6.5f)-ov*0.9f)*dt;
+  ov=constrain(ov,-2.0f,boost?10.0f:7.0f);
+  if(raceFinished)ov=0;
+  oa+=steer*dt*1.7f*(ov<0?-1:1)*(0.25f+fabsf(ov)*0.2f);
+  float nx=ox+cosf(oa)*ov*dt,ny=oy+sinf(oa)*ov*dt;
+  bool clear=true;
+  for(int i=0;i<4;i++) if(terrain((int)(nx+(i&1?0.22f:-0.22f)),(int)(ny+(i&2?0.22f:-0.22f))))clear=false;
+  if(clear){ox=nx;oy=ny;}else ov=0;
+  if(!raceFinished && hypotf(ox-gates[checkpoint][0],oy-gates[checkpoint][1])<2.3f){
+    checkpoint++;
+    if(checkpoint==6){checkpoint=0;raceLap++;if(raceLap==3)raceFinished=true;}
+  }
+  // Chase camera: shorten its boom before an obstacle, without moving the jeep.
+  if(key('2')) offroadTilt=constrain(offroadTilt+45.0f*dt,-18.0f,22.0f);
+  if(key('8')) offroadTilt=constrain(offroadTilt-45.0f*dt,-18.0f,22.0f);
+  if(key('5')) offroadTilt=0;
+  float boom=0;
+  for(float b=0.1f;b<=2.4f;b+=0.1f) {
+    if(terrain((int)floorf(ox-cosf(oa)*b),(int)floorf(oy-sinf(oa)*b)))break;
+    boom=b;
+  }
+  float cx=ox-cosf(oa)*boom,cy=oy-sinf(oa)*boom;
+  const float horizon=43+offroadTilt;
+  for(int y=0;y<H;y++) {
+    if(y<horizon){fillRect(0,y,W,1,pack(95+y,160+y/2,220));continue;}
+    float dist=80.0f/(y-horizon+1);
+    for(int x=0;x<W;x+=2) {
+      float side=((float)x/W-0.5f)*1.15f;
+      float wx=cx+dist*(cosf(oa)-sinf(oa)*side),wy=cy+dist*(sinf(oa)+cosf(oa)*side);
+      int t=terrain((int)floorf(wx),(int)floorf(wy));
+      bool trail=wx<6||wx>26||wy<6||wy>26;
+      int grain=(((int)(wx*7)^(int)(wy*7))&3)*7;
+      float edge=fminf(fminf(fabsf(wx-1),fabsf(wx-6)),fminf(fabsf(wx-26),fabsf(wx-31)));
+      float hedge=fminf(fminf(fabsf(wy-1),fabsf(wy-6)),fminf(fabsf(wy-26),fabsf(wy-31)));
+      bool line=(wx>6&&wx<26)?hedge<.12f:(wy>6&&wy<26)?edge<.12f:fminf(edge,hedge)<.12f;
+      bool center=((wx<6||wx>26)&&fabsf(wx-(wx<6?3.5f:28.5f))<.07f&&((int)wy%3!=0)) ||
+                  ((wy<6||wy>26)&&fabsf(wy-(wy<6?3.5f:28.5f))<.07f&&((int)wx%3!=0));
+      uint16_t c=!trail?pack(100,105,115):line?pack(240,240,230):center?pack(245,200,40):pack(48+grain/3,50+grain/3,55+grain/3);
+      fillRect(x,y,2,1,c);
+    }
+  }
+  for(int x=0;x<W;x+=2) {
+    float angle=oa+atanf(((float)x/W-0.5f)*1.15f),d=0;
+    int t=0;
+    while(d<22){d+=0.09f;t=terrain((int)floorf(cx+cosf(angle)*d),(int)floorf(cy+sinf(angle)*d));if(t==1||t==2)break;}
+    if(d>=22)continue;
+    float depth=d*cosf(angle-oa);int height=min(100,(int)((t==1?65:28)/max(0.2f,depth)));
+    int bottom=(int)horizon+(int)(80/max(0.2f,depth));
+    fillRect(x,bottom-height,2,height,((int)(bottom-height)/6%2)?pack(75,100,135):pack(105,125,150));
+    for(int wy=bottom-height+4;wy<bottom-3;wy+=8)fillRect(x,wy,2,2,pack(185,215,235));
+  }
+  if(checkpoint<6){
+    float dx=gates[checkpoint][0]-cx,dy=gates[checkpoint][1]-cy;
+    float a=atan2f(dy,dx)-oa;while(a>PI)a-=2*PI;while(a<-PI)a+=2*PI;
+    if(fabsf(a)<0.5f){int gx=80+(int)(tanf(a)*139);int gh=constrain((int)(100/max(1.0f,hypotf(dx,dy))),4,45);
+      fillRect(gx-gh/2,(int)horizon-gh/2,2,gh,pack(255,210,30));fillRect(gx+gh/2,(int)horizon-gh/2,2,gh,pack(255,210,30));fillRect(gx-gh/2,(int)horizon-gh/2,gh,2,pack(255,210,30));}
+    text(4,21,a<-.5f?"CHECKPOINT: LEFT":a>.5f?"CHECKPOINT: RIGHT":"CHECKPOINT: AHEAD",pack(255,230,70));
+  }
+  // Three AI rivals follow the same closed rectangular circuit.
+  for(int r=0;r<3;r++) {
+    float q=fmodf(courseTime*(4.0f+r*.35f)+12+r*23,100.0f);
+    float rx,ry,along=fmodf(q,25.0f);
+    if(q<25){rx=3.5f+along;ry=3.0f;}
+    else if(q<50){rx=29;ry=3.5f+along;}
+    else if(q<75){rx=28.5f-along;ry=29;}
+    else{rx=3;ry=28.5f-along;}
+    float dx=rx-cx,dy=ry-cy,depth=dx*cosf(oa)+dy*sinf(oa);
+    float side=-dx*sinf(oa)+dy*cosf(oa);
+    if(depth>1&&fabsf(side/depth)<.65f){
+      int w=constrain((int)(72/depth),2,35),sx=80+(int)(side/depth*139),sy=(int)horizon+(int)(80/depth);
+      uint16_t col=r==0?pack(245,190,25):r==1?pack(35,135,240):pack(210,210,220);
+      fillRect(sx-w/2,sy-w/2,w,w/2,col);
+      fillRect(sx-w/3,sy-w*3/4,w*2/3,w/3,pack(30,60,85));
+      if(hypotf(rx-ox,ry-oy)<.65f)ov*=.95f;
+    }
+  }
+  // Rear-view sports car, with adjustable camera pitch.
+  int jy=constrain((int)(91+offroadTilt),68,113);
+  fillRect(53,jy+9,54,5,pack(45,48,33)); // ground shadow
+  fillRect(54,jy-10,10,22,pack(24,25,24));
+  fillRect(96,jy-10,10,22,pack(24,25,24)); // rear tyres
+  fillRect(61,jy-24,38,31,pack(180,24,35));
+  fillRect(64,jy-22,32,13,pack(32,62,75)); // rear window
+  fillRect(65,jy-21,30,2,pack(145,180,184));
+  fillRect(58,jy-6,44,15,pack(225,35,45));
+  fillRect(63,jy-7,34,3,pack(35,35,42)); // rear spoiler
+  if(boost){fillRect(66,jy+12,5,7,pack(50,160,255));fillRect(90,jy+12,5,7,pack(50,160,255));}
+  fillRect(60,jy+1,5,4,pack(230,55,30));
+  fillRect(95,jy+1,5,4,pack(230,55,30));
+  fillRect(58,jy+9,44,3,pack(170,173,155));
+  fillRect(0,0,W,18,pack(15,28,30));char info[42];
+  snprintf(info,sizeof(info),"LAP %d/3 %d KM/H %uS",min(raceLap+1,3),(int)(fabsf(ov)*24),(unsigned)courseTime);text(3,3,info,pack(255,230,120));
+  text(3,12,"A BOOST  2/8 TILT B MENU",pack(230,235,230));
+  fillRect(112,21,44,4,pack(30,35,45));fillRect(112,21,(int)(nitro*.44f),4,pack(30,165,255));
+  if(raceFinished){fillRect(10,43,140,28,pack(15,25,45));textS(20,48,"RACE COMPLETE",pack(255,215,50),2);text(24,62,"B: MENU / NEW RACE",pack(255,255,255));}
+
+}
+
+// ===================== MAIN =====================
+static unsigned long lastT;
+static bool prevAct = false, prevMap = false, prevMenu=false;
+static uint16_t prevMenuKeys=0;
+
+void begin() {
+  analogSetAttenuation(ADC_11db);
+  analogReadResolution(12);
+  calibrateJoystick();
+  pinMode(JOY_SW, INPUT_PULLUP);
+  for (int i = 0; i < 4; i++) {
+    pinMode(rowPins[i], INPUT);
+    pinMode(colPins[i], INPUT_PULLUP);
+  }
+  tftInit();
+  randomSeed(micros());
+  for (int i = 0; i < NE; i++) {
+    ents[i].kind = i < NPED ? PED : (i < NPED + NCAR ? CAR : COP);
+    ents[i].col = random(8);
+    ents[i].alive = false; ents[i].parked = false; ents[i].t = 0;
+  }
+  newGame();
+  menuOpen=true;startingMenu=true;menuSelection=0;menuPage=0;
+  menuClickReady=false;menuStickReady=false;
+  lastT = millis();
+}
+
+void tick() {
+  unsigned long now = millis();
+  float dt = (now - lastT) / 1000.0f; lastT = now;
+  if (dt > 0.05f) dt = 0.05f;
+
+  scanKeys();
+  // This game has its own keypad scanner: forward the global stop too.
+  static bool stopHeld=false;
+  bool stopNow=key('0');
+  if(stopNow&&!stopHeld) ::keyEvent('0');
+  stopHeld=stopNow;
+  float jx = axis(JOY_X, INVERT_X), jy = axis(JOY_Y, INVERT_Y);
+  bool act = (digitalRead(JOY_SW) == LOW) || key('A') || key('5');
+  bool actEdge = act && !prevAct; prevAct = act;
+  bool menuKey=key('B');
+  if(menuKey && !prevMenu) {menuOpen=!menuOpen;menuPage=0;menuSelection=0;menuClickReady=false;menuStickReady=false;}
+  prevMenu=menuKey;
+  uint16_t mk=(key('1')?1:0)|(key('2')?2:0)|(key('3')?4:0)|(key('4')?8:0)|(key('5')?16:0);
+  uint16_t edge=mk & ~prevMenuKeys;prevMenuKeys=mk;
+  if(menuOpen) {
+    // Require release after entering a menu, so the launching click cannot confirm it.
+    if(!act) menuClickReady=true;
+    if(fabsf(jy)<0.25f) menuStickReady=true;
+    if(menuPage==0 && menuStickReady && fabsf(jy)>0.55f) {
+      menuSelection=(menuSelection+(jy>0?1:7))%8;
+      menuStickReady=false;
+    }
+    int chosen=-1;
+    if(edge&1) chosen=0;
+    if(edge&2) chosen=1;
+    if(edge&4) chosen=2;
+    if(edge&8) chosen=3;
+    if(edge&16) chosen=4;
+    bool confirm=actEdge && menuClickReady;
+    if(menuPage!=0) {
+      if(confirm || (edge&1)) {menuPage=0;menuClickReady=false;}
+    } else {
+      if(confirm) chosen=menuSelection;
+      if(chosen==0) {menuOpen=false;startingMenu=false;}
+      if(chosen==1 || chosen==2) {offroad=false;storyMode=(chosen==1);newGame();menuOpen=false;startingMenu=false;}
+      if(chosen==3) {menuPage=1;menuClickReady=false;}
+      if(chosen==4) showMap=!showMap;
+      if(chosen==5) {menuPage=2;menuClickReady=false;}
+      if(chosen==6) {startOffroad();menuOpen=false;startingMenu=false;}
+      if(chosen==7) {menuExit=true;menuOpen=false;}
+    }
+    if(!menuOpen) {if(offroad) offroadFrame(0,0,0);else render();tftFlush();return;}
+    fillRect(0,0,W,H,pack(12,22,38));
+    textS(8,8,"PORT CITY",pack(255,210,90),2);
+    if(menuPage==0) {
+      text(8,29,startingMenu?"START MENU":"PAUSED",pack(240,240,240));
+      const char* rows[]={startingMenu?"CONTINUE STORY":"RESUME","NEW STORY MODE","NEW FREE MODE","CONTROLS / DOORS","TOGGLE MINIMAP","BUILDING DIRECTORY","NEW STREET RACE","RETURN TO DEFAULT APP"};
+      for(int i=0;i<8;i++) {
+        if(i==menuSelection) fillRect(3,39+i*10,W-6,9,pack(35,65,95));
+        text(8,41+i*10,rows[i],pack(230,235,245));
+      }
+      text(4,113,"STICK SELECT  CLICK OK",pack(255,210,90));
+    } else if(menuPage==1) {
+      const char* rows[]={"STICK: MOVE AND TURN","CLICK: OK / CAR / DOOR","WALK TO GOLD-FRAMED DOOR","ENTRANCES ON NORTH WALLS","ONLY ENTER ON FOOT","GREEN DOOR: CLICK TO EXIT","B MENU   * DEFAULT APP","CLICK OK: BACK TO MENU"};
+      for(int i=0;i<8;i++) text(4,30+i*11,rows[i],pack(240,240,240));
+    } else {
+      for(int i=0;i<10;i++) { char line[40];snprintf(line,sizeof(line),"%s %d,%d",venues[i].name,venues[i].bx*8+5,venues[i].by*8+3);text(3,29+i*8,line,pack(240,240,240)); }
+      text(3,115,"PORT WATER: EAST 112,68",pack(255,210,90));
+    }
+    tftFlush();return;
+  }
+  if(offroad) {offroadFrame(dt,jx,jy);tftFlush();return;}
+  bool mp = key('D'); if (mp && !prevMap) showMap = !showMap; prevMap = mp;
+
+  if (state == ST_PLAY) {
+    updatePlayer(dt, jx, jy, actEdge, 0);
+    if(indoors<0) updateEnts(dt);
+    if (hurtT > 0) hurtT -= dt;
+    if (wantedCool > 0) wantedCool -= dt;
+    if (wanted > 0) {
+      bool near = false;
+      for (int i = 0; i < NE; i++) if (ents[i].kind == COP && ents[i].alive) {
+        float dx = ents[i].x - px, dy = ents[i].y - py;
+        if (dx * dx + dy * dy < 11 * 11) near = true;
+      }
+      if (near) loseT = 0; else loseT += dt;
+      if (loseT > 5) { wanted--; loseT = 0; }
+    } else if (health < 100) {
+      regenAcc += dt; if (regenAcc >= 1) { regenAcc = 0; health++; }
+    }
+    if(indoors<0) updateMission();
+    if (health <= 0) { health = 0; state = ST_WASTED; stateT = 2.5f; }
+  } else if (state == ST_DIALOG) {
+    if (actEdge) state = ST_PLAY;
+  } else {
+    stateT -= dt;
+    if (stateT <= 0) {                             // respawn near the diner side
+      int keepMission = mission, keepMoney = money / 2;
+      newGame();
+      mission = keepMission;
+      money = keepMoney;
+      state = ST_PLAY;
+    }
+  }
+  render();
+  tftFlush();
+}
+
+bool exitRequested() { if(menuExit){menuExit=false;return true;} return key('*'); }
+void resume() { menuOpen=true;startingMenu=false;menuPage=0;menuSelection=0;menuClickReady=false;menuStickReady=false; SPI.endTransaction(); SPI.beginTransaction(SPISettings(SPI_HZ, MSBFIRST, SPI_MODE0)); CMD(0x36, MADCTL_VAL | (BGR_ORDER ? 0x08 : 0x00)) lastT=millis(); }
+}

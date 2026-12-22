@@ -1,0 +1,483 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'node:http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
+import { NewsArticle, NewsCategory, getCountryEdition } from './src/utils/newsFormatting';
+import { parseRssXml } from './src/utils/newsRssParser';
+import { resolveKnownIndianPlace } from './src/utils/locationData';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const isProduction = process.env.NODE_ENV === 'production';
+
+function createGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+async function startServer() {
+  const app = express();
+  const httpServer = http.createServer(app);
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+
+  const newsCache = new Map<string, { expiresAt: number; payload: { category: NewsCategory; regionLabel: string; provider: string; updatedAt: string; articles: NewsArticle[] } }>();
+
+  async function fetchRssSource(
+    url: string,
+    category: NewsCategory,
+    fallbackSource: string
+  ): Promise<NewsArticle[]> {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(7000),
+      headers: {
+        'User-Agent': 'AaronJosephElectronics-StJosephESP/1.0 (+https://aaronjosephelectronics.local)',
+        Accept: 'application/rss+xml, application/xml, text/xml, */*',
+      },
+    });
+    if (!response.ok) {
+      throw new Error(`Feed HTTP ${response.status}`);
+    }
+    const xml = await response.text();
+    return parseRssXml(xml, category, fallbackSource, 10);
+  }
+
+  app.get('/api/news', async (req, res) => {
+    const rawCat = typeof req.query.category === 'string' ? req.query.category.toLowerCase() : 'international';
+    const category: NewsCategory =
+      rawCat === 'local' || rawCat === 'national' || rawCat === 'international' ? rawCat : 'international';
+
+    const edition = getCountryEdition(typeof req.query.country === 'string' ? req.query.country : 'IN');
+    const rawCity = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 64) : '';
+    const city = rawCity || edition.defaultCity;
+    const forceRefresh = req.query.refresh === '1';
+
+    const cacheKey =
+      category === 'local'
+        ? `local:${edition.code}:${city.toLowerCase()}`
+        : category === 'national'
+          ? `national:${edition.code}`
+          : 'international';
+
+    const cached = newsCache.get(cacheKey);
+    if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    const candidates: { url: string; sourceLabel: string; providerName: string }[] = [];
+    const cityLower = city.toLowerCase();
+    const knownIndianPlace = edition.code === 'IN' ? resolveKnownIndianPlace(city) : null;
+    const isKeralaRegion =
+      knownIndianPlace?.state === 'Kerala' ||
+      cityLower.includes('kerala') ||
+      [
+        'kochi',
+        'cochin',
+        'thiruvananthapuram',
+        'trivandrum',
+        'kozhikode',
+        'calicut',
+        'thrissur',
+        'kaiparambu',
+        'kiparmbu',
+        'kaiparamba',
+        'mundur',
+        'mundoor',
+        'guruvayoor',
+        'kunnamkulam',
+        'chalakudy',
+        'irinjalakuda',
+        'kodungallur',
+        'wadakkanchery',
+        'kannur',
+        'kottayam',
+        'kollam',
+        'alappuzha',
+        'palakkad',
+        'malappuram',
+        'ernakulam',
+        'idukki',
+        'wayanad',
+        'kasaragod',
+        'pathanamthitta',
+      ].some((place) => cityLower.includes(place));
+
+    if (category === 'local') {
+      if (cityLower === 'kerala' || cityLower === 'keralam') {
+        candidates.push({
+          url: 'https://www.thehindu.com/news/national/kerala/feeder/default.rss',
+          sourceLabel: 'The Hindu · Kerala',
+          providerName: 'The Hindu Kerala',
+        });
+      }
+      if (knownIndianPlace && knownIndianPlace.region !== knownIndianPlace.district) {
+        candidates.push({
+          url: `https://news.google.com/rss/search?q=${encodeURIComponent(
+            `${knownIndianPlace.region} ${knownIndianPlace.district} ${knownIndianPlace.state} news`
+          )}&hl=${edition.hl}&gl=${edition.gl}&ceid=${edition.ceid}`,
+          sourceLabel: `${knownIndianPlace.region} · ${knownIndianPlace.district}`,
+          providerName: `Google News · ${knownIndianPlace.region}, ${knownIndianPlace.district}`,
+        });
+        candidates.push({
+          url: `https://news.google.com/rss/search?q=${encodeURIComponent(
+            `${knownIndianPlace.district} ${knownIndianPlace.state} news`
+          )}&hl=${edition.hl}&gl=${edition.gl}&ceid=${edition.ceid}`,
+          sourceLabel: `${knownIndianPlace.district} · ${knownIndianPlace.state}`,
+          providerName: `Google News · ${knownIndianPlace.district} District`,
+        });
+      }
+      candidates.push({
+        url: `https://news.google.com/rss/search?q=${encodeURIComponent(`${city} news`)}&hl=${edition.hl}&gl=${edition.gl}&ceid=${edition.ceid}`,
+        sourceLabel: `${city} News`,
+        providerName: `Google News · ${city}`,
+      });
+      candidates.push({
+        url: `https://news.google.com/rss/headlines/section/geo/${encodeURIComponent(
+          knownIndianPlace?.district || city
+        )}?hl=${edition.hl}&gl=${edition.gl}&ceid=${edition.ceid}`,
+        sourceLabel: `${knownIndianPlace?.district || city} Local`,
+        providerName: `Google News Geo · ${knownIndianPlace?.district || city}`,
+      });
+      if (isKeralaRegion && cityLower !== 'kerala' && cityLower !== 'keralam') {
+        candidates.push({
+          url: 'https://www.thehindu.com/news/national/kerala/feeder/default.rss',
+          sourceLabel: 'The Hindu · Kerala',
+          providerName: 'The Hindu Kerala',
+        });
+      }
+    } else if (category === 'national') {
+      if (edition.code === 'IN') {
+        candidates.push({
+          url: 'https://www.thehindu.com/news/national/feeder/default.rss',
+          sourceLabel: 'The Hindu · National',
+          providerName: 'The Hindu National',
+        });
+        candidates.push({
+          url: 'https://timesofindia.indiatimes.com/rssfeedstopstories.cms',
+          sourceLabel: 'Times of India',
+          providerName: 'Times of India',
+        });
+        candidates.push({
+          url: 'https://feeds.feedburner.com/ndtvnews-india-news',
+          sourceLabel: 'NDTV India',
+          providerName: 'NDTV India',
+        });
+      } else if (edition.code === 'GB') {
+        candidates.push({
+          url: 'https://feeds.bbci.co.uk/news/uk/rss.xml',
+          sourceLabel: 'BBC UK',
+          providerName: 'BBC News UK',
+        });
+      } else if (edition.code === 'US') {
+        candidates.push({
+          url: 'https://feeds.npr.org/1001/rss.xml',
+          sourceLabel: 'NPR News',
+          providerName: 'NPR National',
+        });
+      }
+      candidates.push({
+        url: `https://news.google.com/rss?hl=${edition.hl}&gl=${edition.gl}&ceid=${edition.ceid}`,
+        sourceLabel: `${edition.label} Wire`,
+        providerName: `Google News · ${edition.label}`,
+      });
+    } else {
+      candidates.push({
+        url: 'https://feeds.bbci.co.uk/news/world/rss.xml',
+        sourceLabel: 'BBC World',
+        providerName: 'BBC World News',
+      });
+      candidates.push({
+        url: 'https://www.thehindu.com/news/international/feeder/default.rss',
+        sourceLabel: 'The Hindu · World',
+        providerName: 'The Hindu International',
+      });
+      candidates.push({
+        url: 'https://www.aljazeera.com/xml/rss/all.xml',
+        sourceLabel: 'Al Jazeera',
+        providerName: 'Al Jazeera English',
+      });
+    }
+
+    for (const candidate of candidates) {
+      try {
+        const articles = await fetchRssSource(candidate.url, category, candidate.sourceLabel);
+        if (articles.length > 0) {
+          const regionLabel =
+            category === 'local'
+              ? knownIndianPlace?.fullLabel ?? city
+              : category === 'national'
+                ? edition.label
+                : 'Global Edition';
+          const payload = {
+            category,
+            regionLabel,
+            provider: candidate.providerName,
+            updatedAt: new Date().toISOString(),
+            articles,
+          };
+          newsCache.set(cacheKey, { expiresAt: Date.now() + 3 * 60 * 1000, payload });
+          res.json(payload);
+          return;
+        }
+      } catch {
+        // Try next candidate feed
+      }
+    }
+
+    res.status(502).json({
+      error: 'Could not reach live news feeds right now. Check connection and try refreshing.',
+    });
+  });
+
+  interface WeatherApiPayload {
+    cityLabel: string;
+    provider: string;
+    updatedAt: string;
+    conditionText: string;
+    readings: {
+      tempC: number;
+      humidityPct: number;
+      pressureHpa: number;
+      windKmh: number;
+      rain: 'dry' | 'light' | 'heavy';
+      lightLux: number;
+    };
+    history: Array<{ tempC: number; humidityPct: number }>;
+  }
+
+  const weatherCache = new Map<string, { expiresAt: number; payload: WeatherApiPayload }>();
+
+  function wmoCodeToCondition(code: number, isDay: number): { text: string; luxBase: number } {
+    if (code === 0) return { text: isDay ? 'Clear Sky' : 'Clear Night', luxBase: isDay ? 72000 : 12 };
+    if (code === 1 || code === 2) return { text: 'Partly Cloudy', luxBase: isDay ? 42000 : 8 };
+    if (code === 3) return { text: 'Overcast', luxBase: isDay ? 14000 : 4 };
+    if (code === 45 || code === 48) return { text: 'Fog / Mist', luxBase: isDay ? 9000 : 3 };
+    if (code >= 51 && code <= 57) return { text: 'Drizzle', luxBase: isDay ? 8000 : 3 };
+    if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return { text: 'Rain', luxBase: isDay ? 6000 : 2 };
+    if (code >= 71 && code <= 77) return { text: 'Snow', luxBase: isDay ? 18000 : 5 };
+    if (code >= 95) return { text: 'Thunderstorm', luxBase: isDay ? 3500 : 2 };
+    return { text: 'Fair', luxBase: isDay ? 32000 : 6 };
+  }
+
+  app.get('/api/weather', async (req, res) => {
+    const edition = getCountryEdition(typeof req.query.country === 'string' ? req.query.country : 'IN');
+    const rawCity = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 64) : '';
+    const city = rawCity || edition.defaultCity || 'Mundur';
+    const rawLat = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
+    const rawLon = typeof req.query.lon === 'string' ? Number(req.query.lon) : NaN;
+    const rawLabel = typeof req.query.label === 'string' ? req.query.label.trim().slice(0, 96) : '';
+    const hasExplicitCoords = Number.isFinite(rawLat) && Number.isFinite(rawLon);
+    const forceRefresh = req.query.refresh === '1';
+
+    const cacheKey = hasExplicitCoords
+      ? `${edition.code}:${rawLat.toFixed(3)},${rawLon.toFixed(3)}:${rawLabel || city}`
+      : `${edition.code}:${city.toLowerCase()}`;
+    const cached = weatherCache.get(cacheKey);
+    if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    try {
+      const cityLower = city.toLowerCase();
+      const knownPlace = edition.code === 'IN' ? resolveKnownIndianPlace(city) : null;
+
+      let lat: number;
+      let lon: number;
+      let cityLabel: string;
+
+      if (hasExplicitCoords) {
+        lat = rawLat;
+        lon = rawLon;
+        cityLabel = rawLabel || knownPlace?.fullLabel || city;
+      } else if (knownPlace) {
+        lat = knownPlace.lat;
+        lon = knownPlace.lon;
+        cityLabel = rawLabel || knownPlace.fullLabel;
+      } else {
+        const searchQuery = cityLower === 'kerala' || cityLower === 'keralam' ? 'Thrissur' : city;
+        const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+          searchQuery
+        )}&count=8&language=en&format=json`;
+        const geoRes = await fetch(geoUrl, { signal: AbortSignal.timeout(6000) });
+        if (!geoRes.ok) throw new Error(`Geocoding HTTP ${geoRes.status}`);
+        const geoJson = (await geoRes.json()) as {
+          results?: Array<{
+            name: string;
+            country?: string;
+            country_code?: string;
+            admin1?: string;
+            latitude: number;
+            longitude: number;
+          }>;
+        };
+
+        const list = Array.isArray(geoJson.results) ? geoJson.results : [];
+        const preferred =
+          list.find((r) => (r.country_code || '').toUpperCase() === edition.code) || list[0];
+
+        lat = preferred?.latitude ?? (edition.code === 'IN' ? 10.5914 : 51.5072);
+        lon = preferred?.longitude ?? (edition.code === 'IN' ? 76.159 : -0.1276);
+        cityLabel =
+          rawLabel ||
+          (preferred
+            ? [preferred.name, preferred.admin1, preferred.country].filter(Boolean).join(', ')
+            : city);
+      }
+
+      const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,rain,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m&past_hours=15&forecast_hours=1&timezone=auto`;
+      const wxRes = await fetch(wxUrl, { signal: AbortSignal.timeout(7000) });
+      if (!wxRes.ok) throw new Error(`Weather HTTP ${wxRes.status}`);
+      const wxJson = (await wxRes.json()) as {
+        current?: {
+          temperature_2m?: number;
+          relative_humidity_2m?: number;
+          surface_pressure?: number;
+          wind_speed_10m?: number;
+          rain?: number;
+          precipitation?: number;
+          weather_code?: number;
+          is_day?: number;
+        };
+        hourly?: {
+          temperature_2m?: number[];
+          relative_humidity_2m?: number[];
+        };
+      };
+
+      const cur = wxJson.current;
+      if (!cur || typeof cur.temperature_2m !== 'number') {
+        throw new Error('Incomplete weather telemetry');
+      }
+
+      const rainMm = Math.max(cur.rain ?? 0, cur.precipitation ?? 0);
+      const rainState: 'dry' | 'light' | 'heavy' =
+        rainMm >= 2.5 ? 'heavy' : rainMm > 0 || (cur.weather_code ?? 0) >= 51 ? 'light' : 'dry';
+
+      const wmo = wmoCodeToCondition(cur.weather_code ?? 0, cur.is_day ?? 1);
+
+      const temps = wxJson.hourly?.temperature_2m || [];
+      const hums = wxJson.hourly?.relative_humidity_2m || [];
+      const history: Array<{ tempC: number; humidityPct: number }> = [];
+      const len = Math.min(temps.length, hums.length);
+      for (let i = Math.max(0, len - 16); i < len; i++) {
+        history.push({
+          tempC: +(temps[i] ?? cur.temperature_2m).toFixed(1),
+          humidityPct: Math.round(hums[i] ?? cur.relative_humidity_2m ?? 60),
+        });
+      }
+      if (history.length === 0) {
+        history.push({
+          tempC: +cur.temperature_2m.toFixed(1),
+          humidityPct: Math.round(cur.relative_humidity_2m ?? 60),
+        });
+      }
+
+      const payload: WeatherApiPayload = {
+        cityLabel,
+        provider: 'Open-Meteo Live Weather',
+        updatedAt: new Date().toISOString(),
+        conditionText: wmo.text,
+        readings: {
+          tempC: +cur.temperature_2m.toFixed(1),
+          humidityPct: Math.round(cur.relative_humidity_2m ?? 60),
+          pressureHpa: Math.round(cur.surface_pressure ?? 1013),
+          windKmh: Math.round(cur.wind_speed_10m ?? 0),
+          rain: rainState,
+          lightLux: wmo.luxBase,
+        },
+        history,
+      };
+
+      weatherCache.set(cacheKey, { expiresAt: Date.now() + 3 * 60 * 1000, payload });
+      res.json(payload);
+    } catch {
+      res.status(502).json({
+        error: 'Could not reach live weather service right now. Try refreshing or switch to Simulator mode.',
+      });
+    }
+  });
+
+  app.post('/api/ask-gemini', async (req, res) => {
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    if (!question) {
+      res.status(400).json({ error: 'Please enter a technical question before submitting.' });
+      return;
+    }
+
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to enable the assistant.',
+      });
+      return;
+    }
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: question,
+        config: {
+          systemInstruction:
+            'You are a concise, practical electronics engineering assistant for Aaron Joseph Electronics and the St. Joseph ESP smart variable DC power supply (0.5V-30V, 0.05A-5A, keypad control, BLE telemetry). Give clear, accurate answers on voltage/current/watt math, 555 timers, inductors, magnetic fields around current-carrying wires, RC transients, and DC power electronics in plain text.',
+        },
+      });
+
+      const answer = response.text?.trim();
+      if (!answer) {
+        res.status(502).json({ error: 'Received an empty response from Gemini. Please try again.' });
+        return;
+      }
+
+      res.json({ answer });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to query Gemini API.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
