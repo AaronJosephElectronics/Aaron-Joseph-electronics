@@ -317,7 +317,10 @@ async function startServer() {
         const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
           searchQuery
         )}&count=8&language=en&format=json`;
-        const geoRes = await fetch(geoUrl, { signal: AbortSignal.timeout(6000) });
+        const geoRes = await fetch(geoUrl, {
+          signal: AbortSignal.timeout(9000),
+          headers: { 'User-Agent': 'AaronJosephElectronics-Weather/1.0' },
+        });
         if (!geoRes.ok) throw new Error(`Geocoding HTTP ${geoRes.status}`);
         const geoJson = (await geoRes.json()) as {
           results?: Array<{
@@ -344,7 +347,10 @@ async function startServer() {
       }
 
       const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,rain,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m&past_hours=15&forecast_hours=1&timezone=auto`;
-      const wxRes = await fetch(wxUrl, { signal: AbortSignal.timeout(7000) });
+      const wxRes = await fetch(wxUrl, {
+        signal: AbortSignal.timeout(9000),
+        headers: { 'User-Agent': 'AaronJosephElectronics-Weather/1.0' },
+      });
       if (!wxRes.ok) throw new Error(`Weather HTTP ${wxRes.status}`);
       const wxJson = (await wxRes.json()) as {
         current?: {
@@ -407,9 +413,14 @@ async function startServer() {
         history,
       };
 
-      weatherCache.set(cacheKey, { expiresAt: Date.now() + 3 * 60 * 1000, payload });
+      weatherCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, payload });
       res.json(payload);
-    } catch {
+    } catch (err) {
+      console.warn('Weather upstream failed:', err instanceof Error ? err.message : err);
+      if (cached) {
+        res.json(cached.payload);
+        return;
+      }
       res.status(502).json({
         error: 'Could not reach live weather service right now. Try refreshing or switch to Simulator mode.',
       });

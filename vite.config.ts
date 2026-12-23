@@ -15,10 +15,10 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'St. Joseph ESP — Aaron Joseph Electronics',
-          short_name: 'StJosephESP',
+          name: 'Aaron Joseph Electronics',
+          short_name: 'AJE Tools',
           description:
-            'St. Joseph ESP variable DC power console, voltage/current/watt/555 calculators, interactive inductor & magnetic field diagrams, and Gemini Q&A by Aaron Joseph Electronics.',
+            'USB, BLE & Wi-Fi Serial Hubs, electronics calculators, resistor/SMD/capacitor/transistor/regulator/diode/IC & I²C part finders, live Weather Station & News, ESP32/Arduino example codes, and the St. Joseph ESP project.',
           theme_color: '#111318',
           background_color: '#F6F7F9',
           display: 'standalone',
@@ -47,6 +47,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,txt}'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,

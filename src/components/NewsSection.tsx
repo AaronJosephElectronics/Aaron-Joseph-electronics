@@ -40,6 +40,7 @@ import {
 import { BLE_NORDIC_UART } from '../utils/firmwareGuideData';
 import { useLanguage } from '../context/LanguageContext';
 import { useSerialHub } from '../context/SerialHubContext';
+import { fetchWeatherWithFallback } from '../utils/liveWeatherClient';
 
 /**
  * Dedicated News Wire Logo used exclusively inside the News section.
@@ -189,16 +190,7 @@ export const NewsSection: React.FC<NewsSectionProps> = ({ onOpenWeatherStation }
       setWeatherLoading(true);
       try {
         const targetCity = city.trim() || getCountryEdition(country).defaultCity || DEFAULT_INDIA_REGION;
-        const params = new URLSearchParams({ city: targetCity, country });
-        if (coords) {
-          params.set('lat', String(coords.lat));
-          params.set('lon', String(coords.lon));
-          params.set('label', coords.label);
-        }
-        if (forceRefresh) params.set('refresh', '1');
-        const res = await fetch(`/api/weather?${params.toString()}`);
-        if (!res.ok) return;
-        const data = (await res.json()) as LiveWeatherBanner;
+        const data = await fetchWeatherWithFallback(targetCity, country, coords, forceRefresh);
         if (data?.readings) {
           setLiveWeather(data);
         }

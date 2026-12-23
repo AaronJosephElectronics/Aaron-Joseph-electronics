@@ -33,6 +33,7 @@ import {
   WeatherReadings,
 } from '../utils/weatherStationData';
 import { COUNTRY_EDITIONS, getCountryEdition } from '../utils/newsFormatting';
+import { fetchWeatherWithFallback } from '../utils/liveWeatherClient';
 import {
   DEFAULT_INDIA_DISTRICT,
   DEFAULT_INDIA_REGION,
@@ -144,21 +145,12 @@ export const WeatherStationPage: React.FC = () => {
       setLoadingLive(true);
       setLiveError(null);
       try {
-        const params = new URLSearchParams({
-          city: cityQuery.trim() || DEFAULT_INDIA_REGION,
+        const data = await fetchWeatherWithFallback(
+          cityQuery.trim() || DEFAULT_INDIA_REGION,
           country,
-        });
-        if (coords) {
-          params.set('lat', String(coords.lat));
-          params.set('lon', String(coords.lon));
-          params.set('label', coords.label);
-        }
-        if (forceRefresh) params.set('refresh', '1');
-        const res = await fetch(`/api/weather?${params.toString()}`);
-        const data = (await res.json()) as WeatherApiResponse;
-        if (!res.ok || !data.readings) {
-          throw new Error(data.error || 'Could not load live weather.');
-        }
+          coords,
+          forceRefresh
+        );
         setLiveCityLabel(data.cityLabel);
         setLiveCondition(data.conditionText);
         setLiveUpdated(new Date(data.updatedAt).toLocaleTimeString());
