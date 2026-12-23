@@ -9,6 +9,7 @@ import { ElectronicsLabSection } from './components/ElectronicsLabSection';
 import { PartFinderSection } from './components/PartFinderSection';
 import { ExampleCodesSection } from './components/ExampleCodesSection';
 import { CompilersSection } from './components/CompilersSection';
+import { StandaloneAppsSection } from './components/StandaloneAppsSection';
 import { ProjectsSection } from './components/ProjectsSection';
 import { InteractiveConsoleSection } from './components/InteractiveConsoleSection';
 import { ProjectSimulatorSection } from './components/ProjectSimulatorSection';
@@ -101,10 +102,10 @@ export default function App() {
                 : view === 'port-city-2'
                   ? 'Dedicated Game Page · Port City 2'
                   : view === 'st-joseph-led'
-                    ? 'Interactive Demo · St joseph LED'
-                    : view === 'weather-station'
-                      ? 'Hardware Project · Weather Station'
-                      : 'Interactive Demo · St Joseph Mobile App'}
+                  ? 'Standalone App · St. Joseph LED · Aaron Joseph Electronics'
+                  : view === 'weather-station'
+                    ? 'Hardware Project · Weather Station'
+                    : 'Standalone App · St. Joseph ESP · Aaron Joseph Electronics'}
             </span>
           </div>
         </div>
@@ -120,6 +121,7 @@ export default function App() {
             <PartFinderSection />
             <ExampleCodesSection />
             <CompilersSection />
+            <StandaloneAppsSection onNavigate={navigate} />
             <ProjectsSection onNavigate={navigate} />
             <NewsSection onOpenWeatherStation={() => navigate('weather-station')} />
           </>

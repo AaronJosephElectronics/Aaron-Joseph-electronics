@@ -16,11 +16,11 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'Aaron Joseph Electronics',
-          short_name: 'AJE Tools',
+          short_name: 'Aaron Joseph Electronics',
           description:
-            'USB, BLE & Wi-Fi Serial Hubs, electronics calculators, resistor/SMD/capacitor/transistor/regulator/diode/IC & I²C part finders, live Weather Station & News, ESP32/Arduino example codes, and the St. Joseph ESP project.',
-          theme_color: '#111318',
-          background_color: '#F6F7F9',
+            'Aaron Joseph Electronics — USB, BLE & Wi-Fi Serial Hubs, electronics calculators, part finders, live Weather Station & News, example codes, and standalone apps St. Joseph ESP & St. Joseph LED.',
+          theme_color: '#FFFFFF',
+          background_color: '#FFFFFF',
           display: 'standalone',
           start_url: '/',
           scope: '/',

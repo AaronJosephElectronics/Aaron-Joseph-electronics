@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, CloudSun, Cpu, Gamepad2, Lightbulb, Smartphone } from 'lucide-react';
+import { ArrowRight, CloudSun, Cpu, Gamepad2 } from 'lucide-react';
 
 interface ProjectsSectionProps {
   onNavigate: (view: 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'weather-station') => void;
@@ -28,26 +28,6 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ onNavigate }) 
       href: '#/port-city-2',
     },
     {
-      title: 'St Joseph App Demo',
-      tag: 'Interactive Mobile Demo',
-      description:
-        'Try the planned phone-first app layout with bottom tabs, sticky status bar, low-power checklist, St Joseph script chips, and live p2/p6 simulation.',
-      action: 'Open App Demo',
-      icon: <Smartphone className="w-6 h-6 text-[#075985]" aria-hidden="true" />,
-      onClick: () => onNavigate('st-joseph-app-demo'),
-      href: '#/st-joseph-app-demo',
-    },
-    {
-      title: 'St joseph LED',
-      tag: 'LED Controller App Demo',
-      description:
-        'Phone-first LED strip controller demo solving WLED pain points with real hardware photos, pre-flash wiring tests, external 5V safety alerts, USB/OTA upload, Bluetooth remote, and Pattern Maker.',
-      action: 'Open LED App Demo',
-      icon: <Lightbulb className="w-6 h-6 text-[#075985]" aria-hidden="true" />,
-      onClick: () => onNavigate('st-joseph-led'),
-      href: '#/st-joseph-led',
-    },
-    {
       title: 'Weather Station',
       tag: 'Live Weather & ESP32 Project',
       description:
@@ -67,7 +47,7 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ onNavigate }) 
             Projects &amp; <strong className="font-bold">Dedicated Pages</strong>
           </h2>
           <p className="text-base text-slate-600 mt-2">
-            Explore St. Joseph ESP, play Port City 2, try the St Joseph Mobile App &amp; LED demos, or check out the ESP32 Weather Station.
+            Explore hardware builds and games by Aaron Joseph Electronics: St. Joseph ESP, Port City 2, and the ESP32 Weather Station.
           </p>
         </div>
 

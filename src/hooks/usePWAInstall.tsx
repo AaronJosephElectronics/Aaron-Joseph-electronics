@@ -14,7 +14,7 @@ const PWA_COPY = {
     installOnIos: 'Install on iOS',
     modalTitle: 'Use as an Android / Mobile App',
     androidIntro:
-      'Install St. Joseph ESP directly onto your phone home screen so it opens full-screen without a browser bar and works offline:',
+      'Install Aaron Joseph Electronics directly onto your phone home screen so it opens full-screen without a browser bar and works offline:',
     androidStep1: '1. If you opened this inside another app, tap ⋮ and choose "Open in Chrome".',
     androidStep2: '2. In Chrome, tap the ⋮ menu at the top right.',
     androidStep3: '3. Tap "Install app" or "Add to Home screen", then confirm.',
@@ -30,7 +30,7 @@ const PWA_COPY = {
     installOnIos: 'iOS-ൽ ഇൻസ്റ്റാൾ',
     modalTitle: 'ആൻഡ്രോയിഡ് / മൊബൈൽ ആപ്പായി ഉപയോഗിക്കുക',
     androidIntro:
-      'ബ്രൗസർ ബാർ ഇല്ലാതെ ഫുൾ-സ്ക്രീനായും ഓഫ്‌ലൈനായും ഉപയോഗിക്കാൻ St. Joseph ESP ഹോം സ്ക്രീനിലേക്ക് ചേർക്കുക:',
+      'ബ്രൗസർ ബാർ ഇല്ലാതെ ഫുൾ-സ്ക്രീനായും ഓഫ്‌ലൈനായും ഉപയോഗിക്കാൻ Aaron Joseph Electronics ഹോം സ്ക്രീനിലേക്ക് ചേർക്കുക:',
     androidStep1: '1. മറ്റൊരു ആപ്പിനുള്ളിലാണ് തുറന്നതെങ്കിൽ ⋮ ടാപ്പ് ചെയ്ത് "Open in Chrome" തിരഞ്ഞെടുക്കുക.',
     androidStep2: '2. Chrome-ന്റെ മുകളിൽ വലതുവശത്തുള്ള ⋮ മെനുവിൽ ടാപ്പ് ചെയ്യുക.',
     androidStep3: '3. "Install app" അല്ലെങ്കിൽ "Add to Home screen" തിരഞ്ഞെടുത്ത് ഉറപ്പാക്കുക.',
@@ -46,7 +46,7 @@ const PWA_COPY = {
     installOnIos: 'iOS पर इंस्टॉल करें',
     modalTitle: 'Android / मोबाइल ऐप के रूप में चलाएं',
     androidIntro:
-      'St. Joseph ESP को अपने फ़ोन की होम स्क्रीन पर इंस्टॉल करें ताकि यह बिना ब्राउज़र बार के फुल-स्क्रीन और ऑफ़लाइन चले:',
+      'Aaron Joseph Electronics को अपने फ़ोन की होम स्क्रीन पर इंस्टॉल करें ताकि यह बिना ब्राउज़र बार के फुल-स्क्रीन और ऑफ़लाइन चले:',
     androidStep1: '1. यदि यह किसी अन्य ऐप के भीतर खुला है, तो ⋮ दबाएं और "Open in Chrome" चुनें।',
     androidStep2: '2. Chrome में ऊपर दाईं ओर ⋮ मेनू पर टैप करें।',
     androidStep3: '3. "Install app" या "Add to Home screen" पर टैप करके पुष्टि करें।',

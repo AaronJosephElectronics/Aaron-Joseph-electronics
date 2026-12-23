@@ -129,6 +129,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             <a href="#compilers" onClick={(e) => go(e, 'home', '#compilers')} className="hover:text-[#1F2328]">
               Compilers
             </a>
+            <a href="#apps" onClick={(e) => go(e, 'home', '#apps')} className="hover:text-[#075985] font-medium">
+              Standalone Apps
+            </a>
             <a href="#news" onClick={(e) => go(e, 'home', '#news')} className="hover:text-[#1F2328]">
               News
             </a>
@@ -139,10 +142,10 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               Port City 2
             </a>
             <a href="#/st-joseph-app-demo" onClick={(e) => go(e, 'st-joseph-app-demo')} className="hover:text-[#075985] font-medium">
-              App Demo
+              St. Joseph ESP App
             </a>
             <a href="#/st-joseph-led" onClick={(e) => go(e, 'st-joseph-led')} className="hover:text-[#075985] font-medium">
-              St joseph LED
+              St. Joseph LED
             </a>
             <a href="#/weather-station" onClick={(e) => go(e, 'weather-station')} className="hover:text-[#075985] font-medium">
               Weather Station
