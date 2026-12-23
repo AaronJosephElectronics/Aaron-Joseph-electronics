@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, CloudSun, Cpu, Gamepad2 } from 'lucide-react';
+import { ArrowRight, CloudSun, Gamepad2 } from 'lucide-react';
 
 interface ProjectsSectionProps {
   onNavigate: (view: 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'weather-station') => void;
@@ -7,16 +7,6 @@ interface ProjectsSectionProps {
 
 export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ onNavigate }) => {
   const projects = [
-    {
-      title: 'St. Joseph ESP',
-      tag: 'Hardware Project · V17 Dual NodeMCU-32S',
-      description:
-        'Programmable ESP32 enclosure project with built-in 4×4 membrane keypad, KY-023 joystick, and 1.8" ST7735 TFT screen (V17 uses 2× NodeMCU-32S with 16 exposed GPIOs).',
-      action: 'Open Project Page',
-      icon: <Cpu className="w-6 h-6 text-[#075985]" aria-hidden="true" />,
-      onClick: () => onNavigate('st-joseph-esp'),
-      href: '#/st-joseph-esp',
-    },
     {
       title: 'Port City 2',
       tag: 'Dedicated Game Page',
@@ -47,11 +37,11 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({ onNavigate }) 
             Projects &amp; <strong className="font-bold">Dedicated Pages</strong>
           </h2>
           <p className="text-base text-slate-600 mt-2">
-            Explore hardware builds and games by Aaron Joseph Electronics: St. Joseph ESP, Port City 2, and the ESP32 Weather Station.
+            Explore dedicated builds and games by Aaron Joseph Electronics: Port City 2 and the ESP32 Weather Station.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl mx-auto">
           {projects.map((project) => (
             <div
               key={project.title}

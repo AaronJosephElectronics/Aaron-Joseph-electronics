@@ -22,7 +22,6 @@ import {
   Bluetooth,
   Zap,
 } from 'lucide-react';
-import { StandaloneAppIcon, StandaloneAppInstallButton } from './StandaloneAppInstall';
 
 type DemoTab = 'hub' | 'code' | 'monitor' | 'board';
 type DemoBoard = 'ESP32 WROOM' | 'NodeMCU-32S' | 'Arduino Nano' | 'Arduino Uno R3';
@@ -384,22 +383,16 @@ export const StJosephAppDemoPage: React.FC = () => {
   return (
     <section className="py-8 sm:py-12 bg-[#ECECEC] min-h-[82vh]">
       <div className="max-w-3xl mx-auto px-4 sm:px-6 space-y-5">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <StandaloneAppIcon app="esp" size="sm" />
-            <div className="space-y-1 min-w-0">
-              <p className="text-xs font-semibold text-[#075985]">
-                Standalone App · Aaron Joseph Electronics
-              </p>
-              <h1 className="text-xl sm:text-2xl font-bold text-[#282523] tracking-tight">
-                St. Joseph ESP
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-600 leading-snug">
-                One panel at a time, big thumb buttons, sticky status bar, auto-saved script, and low-power recovery help.
-              </p>
-            </div>
-          </div>
-          <StandaloneAppInstallButton app="esp" isActiveRoute className="shrink-0" />
+        <div className="text-center space-y-1.5">
+          <p className="text-xs font-semibold text-[#075985]">
+            Separate Demo · Simulated Board
+          </p>
+          <h1 className="text-2xl sm:text-4xl font-light text-[#282523] tracking-tight">
+            St. Joseph <strong className="font-bold">Coding App</strong> Demo
+          </h1>
+          <p className="text-sm text-slate-600 max-w-xl mx-auto">
+            Try the separate phone-first coding layout: one panel at a time, big thumb buttons, sticky status bar, auto-saved script, and low-power recovery help.
+          </p>
         </div>
 
         {/* Phone-first App Frame */}

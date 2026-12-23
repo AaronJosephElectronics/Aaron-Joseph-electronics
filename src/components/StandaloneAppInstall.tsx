@@ -11,15 +11,15 @@ export const STANDALONE_APP_META: Record<
   {
     name: string;
     hash: string;
-    view: 'st-joseph-app-demo' | 'st-joseph-led';
+    view: 'st-joseph-esp' | 'st-joseph-led';
     manifestPath: string;
     icon512: string;
   }
 > = {
   esp: {
     name: 'St. Joseph ESP',
-    hash: '#/st-joseph-app-demo',
-    view: 'st-joseph-app-demo',
+    hash: '#/st-joseph-esp',
+    view: 'st-joseph-esp',
     manifestPath: '/manifest-st-joseph-esp.json',
     icon512: '/st-joseph-esp-512.png',
   },

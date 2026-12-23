@@ -10,7 +10,9 @@ import { PartFinderSection } from './components/PartFinderSection';
 import { ExampleCodesSection } from './components/ExampleCodesSection';
 import { CompilersSection } from './components/CompilersSection';
 import { StandaloneAppsSection } from './components/StandaloneAppsSection';
+import { StandaloneAppIcon, StandaloneAppInstallButton } from './components/StandaloneAppInstall';
 import { ProjectsSection } from './components/ProjectsSection';
+import { CodingDemoSection } from './components/CodingDemoSection';
 import { InteractiveConsoleSection } from './components/InteractiveConsoleSection';
 import { ProjectSimulatorSection } from './components/ProjectSimulatorSection';
 import { HowToMakeSection } from './components/HowToMakeSection';
@@ -45,7 +47,7 @@ export default function App() {
 
   useEffect(() => {
     const meta =
-      view === 'st-joseph-app-demo'
+      view === 'st-joseph-esp'
         ? {
             manifest: '/manifest-st-joseph-esp.json',
             appleIcon: '/st-joseph-esp-apple.png',
@@ -141,14 +143,14 @@ export default function App() {
             </button>
             <span className="text-xs font-medium text-slate-600">
               {view === 'st-joseph-esp'
-                ? 'Dedicated Project Page · St. Joseph ESP'
+                ? 'Original Standalone App · St. Joseph ESP · Aaron Joseph Electronics'
                 : view === 'port-city-2'
                   ? 'Dedicated Game Page · Port City 2'
                   : view === 'st-joseph-led'
                   ? 'Standalone App · St. Joseph LED · Aaron Joseph Electronics'
                   : view === 'weather-station'
                     ? 'Hardware Project · Weather Station'
-                    : 'Standalone App · St. Joseph ESP · Aaron Joseph Electronics'}
+                    : 'Separate Demo · St. Joseph Coding App Demo'}
             </span>
           </div>
         </div>
@@ -167,11 +169,31 @@ export default function App() {
             <StandaloneAppsSection onNavigate={navigate} />
             <ProjectsSection onNavigate={navigate} />
             <NewsSection onOpenWeatherStation={() => navigate('weather-station')} />
+            <CodingDemoSection onNavigate={navigate} />
           </>
         )}
 
         {view === 'st-joseph-esp' && (
           <>
+            <div className="bg-white border-b border-slate-200 py-6 px-6">
+              <div className="max-w-[1200px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0">
+                  <StandaloneAppIcon app="esp" size="sm" />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-xs font-semibold text-[#075985]">
+                      Original Standalone App · Aaron Joseph Electronics
+                    </p>
+                    <h1 className="text-2xl sm:text-3xl font-bold text-[#1F2328] tracking-tight">
+                      St. Joseph ESP
+                    </h1>
+                    <p className="text-xs sm:text-sm text-slate-600">
+                      Dual NodeMCU-32S bench supply console, 1.8&quot; ST7735 TFT simulator, built-in apps &amp; wiring guide.
+                    </p>
+                  </div>
+                </div>
+                <StandaloneAppInstallButton app="esp" isActiveRoute className="shrink-0" />
+              </div>
+            </div>
             <InteractiveConsoleSection />
             <ProjectSimulatorSection />
             <HowToMakeSection />

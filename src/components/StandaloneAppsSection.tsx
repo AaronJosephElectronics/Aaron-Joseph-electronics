@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Cpu } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { AjeLogo } from './AjeLogo';
 import { AppView } from './Navbar';
 import { StandaloneAppIcon, StandaloneAppInstallButton } from './StandaloneAppInstall';
@@ -38,36 +38,28 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
               <div>
                 <h3 className="text-2xl font-bold text-[#1F2328] tracking-tight">St. Joseph ESP</h3>
                 <p className="text-xs font-medium text-slate-500 mt-1">
-                  By Aaron Joseph Electronics · Also built into the AJE App &amp; Website
+                  Original App &amp; Hardware Project · By Aaron Joseph Electronics
                 </p>
               </div>
 
               <p className="text-sm text-slate-600 leading-relaxed">
-                Dedicated phone-first ESP32 companion app with bottom tabs, sticky connection status, low-power checklist, St. Joseph script chips, and live p2/p6 simulation.
+                The original dual NodeMCU-32S St. Joseph ESP app with the V/A/W bench supply console, 4×4 keypad, joystick, 1.8" ST7735 TFT simulator, built-in apps &amp; games, and full wiring guide.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-4 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => onNavigate('st-joseph-app-demo')}
+                onClick={() => onNavigate('st-joseph-esp')}
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors"
               >
-                <span>Open App</span>
+                <span>Open Original App</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
               <StandaloneAppInstallButton
                 app="esp"
-                onOpenAppPage={() => onNavigate('st-joseph-app-demo')}
+                onOpenAppPage={() => onNavigate('st-joseph-esp')}
               />
-              <button
-                type="button"
-                onClick={() => onNavigate('st-joseph-esp')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold text-[#075985] bg-[#F0F9FF] hover:bg-sky-100 border border-[#075985]/20 rounded-lg transition-colors"
-              >
-                <Cpu className="w-4 h-4" aria-hidden="true" />
-                <span>Hardware Guide</span>
-              </button>
             </div>
           </article>
 

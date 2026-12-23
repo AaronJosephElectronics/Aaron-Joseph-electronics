@@ -6,7 +6,7 @@
   "theme_color": "#FFFFFF",
   "background_color": "#FFFFFF",
   "display": "standalone",
-  "start_url": "/#/st-joseph-app-demo",
+  "start_url": "/#/st-joseph-esp",
   "scope": "/",
   "icons": [
     {
