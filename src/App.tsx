@@ -23,26 +23,35 @@ import { WeatherStationPage } from './components/WeatherStationPage';
 import { Footer } from './components/Footer';
 import { OfflineIndicator } from './hooks/usePWAInstall';
 
-function viewFromHash(hash: string): AppView {
-  if (hash.startsWith('#/st-joseph-esp')) return 'st-joseph-esp';
+function viewFromLocation(): AppView {
+  if (typeof window === 'undefined') return 'home';
+  const path = window.location.pathname;
+  const hash = window.location.hash;
+  if (path === '/st-joseph-esp' || hash.startsWith('#/st-joseph-esp')) return 'st-joseph-esp';
+  if (path === '/st-joseph-led' || hash.startsWith('#/st-joseph-led')) return 'st-joseph-led';
   if (hash.startsWith('#/port-city-2')) return 'port-city-2';
   if (hash.startsWith('#/st-joseph-app-demo')) return 'st-joseph-app-demo';
-  if (hash.startsWith('#/st-joseph-led')) return 'st-joseph-led';
   if (hash.startsWith('#/weather-station')) return 'weather-station';
   return 'home';
 }
 
 export default function App() {
-  const [view, setView] = useState<AppView>(() =>
-    typeof window !== 'undefined' ? viewFromHash(window.location.hash) : 'home'
+  const [view, setView] = useState<AppView>(() => viewFromLocation());
+  const [installHighlight, setInstallHighlight] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.search.includes('install=1')
   );
 
   useEffect(() => {
-    const onHashChange = () => {
-      setView(viewFromHash(window.location.hash));
+    const onLocationChange = () => {
+      setView(viewFromLocation());
+      setInstallHighlight(window.location.search.includes('install=1'));
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', onLocationChange);
+    window.addEventListener('popstate', onLocationChange);
+    return () => {
+      window.removeEventListener('hashchange', onLocationChange);
+      window.removeEventListener('popstate', onLocationChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -89,9 +98,27 @@ export default function App() {
   }, [view]);
 
   const navigate = useCallback((nextView: AppView, anchor?: string) => {
+    if (nextView === 'st-joseph-esp' && window.location.pathname !== '/st-joseph-esp') {
+      // Full page navigation so the server injects the St. Joseph ESP standalone manifest natively.
+      window.location.assign('/st-joseph-esp');
+      return;
+    }
+    if (nextView === 'st-joseph-led' && window.location.pathname !== '/st-joseph-led') {
+      // Full page navigation so the server injects the St. Joseph LED standalone manifest natively.
+      window.location.assign('/st-joseph-led');
+      return;
+    }
+    if (
+      nextView === 'home' &&
+      (window.location.pathname === '/st-joseph-esp' ||
+        window.location.pathname === '/st-joseph-led')
+    ) {
+      window.location.assign(anchor ? `/${anchor}` : '/');
+      return;
+    }
+
     setView(nextView);
     if (nextView === 'st-joseph-esp') {
-      window.location.hash = '#/st-joseph-esp';
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -106,7 +133,6 @@ export default function App() {
       return;
     }
     if (nextView === 'st-joseph-led') {
-      window.location.hash = '#/st-joseph-led';
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -152,6 +178,35 @@ export default function App() {
                     ? 'Hardware Project · Weather Station'
                     : 'Separate Demo · St. Joseph Coding App Demo'}
             </span>
+          </div>
+        </div>
+      )}
+
+      {installHighlight && (view === 'st-joseph-esp' || view === 'st-joseph-led') && (
+        <div className="bg-[#075985] text-white border-b border-sky-900/30">
+          <div className="max-w-[1200px] mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-sm font-medium">
+              Ready to install{' '}
+              <strong>{view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}</strong> on
+              your device.
+            </span>
+            <div className="flex items-center gap-2">
+              <StandaloneAppInstallButton
+                app={view === 'st-joseph-esp' ? 'esp' : 'led'}
+                isActiveRoute
+                className="!bg-white !text-[#075985] !border-white hover:!bg-sky-50"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setInstallHighlight(false);
+                  window.history.replaceState(null, '', window.location.pathname);
+                }}
+                className="text-xs text-sky-100 hover:text-white underline underline-offset-2 px-1"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         </div>
       )}

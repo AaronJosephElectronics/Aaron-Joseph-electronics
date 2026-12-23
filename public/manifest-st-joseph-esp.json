@@ -6,8 +6,8 @@
   "theme_color": "#FFFFFF",
   "background_color": "#FFFFFF",
   "display": "standalone",
-  "start_url": "/#/st-joseph-esp",
-  "scope": "/",
+  "start_url": "/st-joseph-esp",
+  "scope": "/st-joseph-esp",
   "icons": [
     {
       "src": "/st-joseph-esp-192.png",

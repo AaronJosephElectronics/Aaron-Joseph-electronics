@@ -10,7 +10,7 @@ export const STANDALONE_APP_META: Record<
   StandaloneAppId,
   {
     name: string;
-    hash: string;
+    path: string;
     view: 'st-joseph-esp' | 'st-joseph-led';
     manifestPath: string;
     icon512: string;
@@ -18,14 +18,14 @@ export const STANDALONE_APP_META: Record<
 > = {
   esp: {
     name: 'St. Joseph ESP',
-    hash: '#/st-joseph-esp',
+    path: '/st-joseph-esp',
     view: 'st-joseph-esp',
     manifestPath: '/manifest-st-joseph-esp.json',
     icon512: '/st-joseph-esp-512.png',
   },
   led: {
     name: 'St. Joseph LED',
-    hash: '#/st-joseph-led',
+    path: '/st-joseph-led',
     view: 'st-joseph-led',
     manifestPath: '/manifest-st-joseph-led.json',
     icon512: '/st-joseph-led-512.png',
@@ -38,7 +38,7 @@ interface StandaloneAppIconProps {
 }
 
 /**
- * Displays the user's unmodified photo directly on a white rounded-square tile
+ * Displays the user's unmodified photo directly on a clean layout
  * with the bold app name underneath in the exact AJE logo blue (#075985).
  */
 export const StandaloneAppIcon: React.FC<StandaloneAppIconProps> = ({ app, size = 'md' }) => {
@@ -93,18 +93,39 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
   className = '',
 }) => {
   const meta = STANDALONE_APP_META[app];
-  const { isInstallable, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showModal, setShowModal] = useState(false);
 
+  if (isInstalled && isActiveRoute) {
+    return null;
+  }
+
   const handleClick = async () => {
-    if (isActiveRoute && isInstallable) {
-      const accepted = await install();
-      if (!accepted) {
-        setShowModal(true);
+    // On the standalone app's own route, launch the native browser install immediately in 1 click.
+    if (isActiveRoute) {
+      if (isInstallable) {
+        const accepted = await install();
+        if (!accepted) {
+          setShowModal(true);
+        }
+        return;
       }
+      setShowModal(true);
       return;
     }
-    setShowModal(true);
+
+    // From the home page, load the standalone app's real HTML route so the browser binds
+    // the native install prompt directly to St. Joseph ESP / St. Joseph LED (not the main AJE app).
+    if (typeof window !== 'undefined') {
+      window.location.assign(`${meta.path}?install=1`);
+      return;
+    }
+
+    if (onOpenAppPage) {
+      onOpenAppPage();
+    } else {
+      setShowModal(true);
+    }
   };
 
   return (

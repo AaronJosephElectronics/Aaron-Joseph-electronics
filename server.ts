@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -553,6 +554,59 @@ async function startServer() {
     }
   });
 
+  const STANDALONE_HTML_OVERRIDES: Record<
+    string,
+    { manifest: string; appleIcon: string; icon: string; title: string; appTitle: string }
+  > = {
+    '/st-joseph-esp': {
+      manifest: '/manifest-st-joseph-esp.json',
+      appleIcon: '/st-joseph-esp-apple.png',
+      icon: '/st-joseph-esp-192.png',
+      title: 'St. Joseph ESP — Aaron Joseph Electronics',
+      appTitle: 'St. Joseph ESP',
+    },
+    '/st-joseph-led': {
+      manifest: '/manifest-st-joseph-led.json',
+      appleIcon: '/st-joseph-led-apple.png',
+      icon: '/st-joseph-led-192.png',
+      title: 'St. Joseph LED — Aaron Joseph Electronics',
+      appTitle: 'St. Joseph LED',
+    },
+  };
+
+  function applyStandaloneManifestHtml(
+    html: string,
+    override: { manifest: string; appleIcon: string; icon: string; title: string; appTitle: string }
+  ): string {
+    let out = html
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${override.title}</title>`)
+      .replace(
+        /(<meta\s+name="apple-mobile-web-app-title"\s+content=")[^"]*(")/i,
+        `$1${override.appTitle}$2`
+      )
+      .replace(
+        /(<link\s+rel="apple-touch-icon"\s+href=")[^"]*(")/i,
+        `$1${override.appleIcon}$2`
+      )
+      .replace(
+        /(<link\s+rel="icon"\s+type="image\/png"[^>]*href=")[^"]*(")/i,
+        `$1${override.icon}$2`
+      );
+
+    if (/<link\s+rel="manifest"[^>]*>/i.test(out)) {
+      out = out.replace(
+        /(<link\s+rel="manifest"[^>]*href=")[^"]*(")/i,
+        `$1${override.manifest}$2`
+      );
+    } else {
+      out = out.replace(
+        '</head>',
+        `    <link rel="manifest" href="${override.manifest}" />\n  </head>`
+      );
+    }
+    return out;
+  }
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -562,12 +616,41 @@ async function startServer() {
       },
       appType: 'spa',
     });
+
+    app.get(['/st-joseph-esp', '/st-joseph-led'], async (req, res, next) => {
+      try {
+        const override = STANDALONE_HTML_OVERRIDES[req.path];
+        if (!override) return next();
+        const rawHtml = await fs.promises.readFile(path.resolve(__dirname, 'index.html'), 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(applyStandaloneManifestHtml(transformed, override));
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    const distIndexPath = path.join(distPath, 'index.html');
     app.use(express.static(distPath));
+
+    app.get(['/st-joseph-esp', '/st-joseph-led'], (req, res) => {
+      const override = STANDALONE_HTML_OVERRIDES[req.path];
+      if (!override) {
+        res.sendFile(distIndexPath);
+        return;
+      }
+      try {
+        const rawHtml = fs.readFileSync(distIndexPath, 'utf-8');
+        res.status(200).set({ 'Content-Type': 'text/html' }).send(applyStandaloneManifestHtml(rawHtml, override));
+      } catch {
+        res.sendFile(distIndexPath);
+      }
+    });
+
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(distIndexPath);
     });
   }
 

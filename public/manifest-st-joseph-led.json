@@ -6,8 +6,8 @@
   "theme_color": "#FFFFFF",
   "background_color": "#FFFFFF",
   "display": "standalone",
-  "start_url": "/#/st-joseph-led",
-  "scope": "/",
+  "start_url": "/st-joseph-led",
+  "scope": "/st-joseph-led",
   "icons": [
     {
       "src": "/st-joseph-led-192.png",
