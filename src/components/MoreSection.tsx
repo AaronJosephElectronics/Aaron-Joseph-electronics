@@ -10,7 +10,7 @@ export const MoreSection: React.FC = () => {
   const [copiedClone, setCopiedClone] = useState(false);
   const [copiedWebUrl, setCopiedWebUrl] = useState(false);
 
-  const websiteUrl = typeof window !== 'undefined' ? window.location.href.split('#')[0] : 'https://ais-pre-7khq2no5rbb6mqdnysdxnd-719585603636.asia-northeast1.run.app';
+  const websiteUrl = typeof window !== 'undefined' ? window.location.href.split('#')[0] : '';
   const cloneCmd = 'git clone https://github.com/aaronjoseph-electronics/st-joseph-esp.git';
 
   const handleCopyClone = async () => {

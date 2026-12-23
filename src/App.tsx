@@ -5,6 +5,7 @@ import { HeroSection } from './components/HeroSection';
 import { SerialHubSection } from './components/SerialHubSection';
 import { NewsSection } from './components/NewsSection';
 import { ElectronicsLabSection } from './components/ElectronicsLabSection';
+import { PartFinderSection } from './components/PartFinderSection';
 import { ExampleCodesSection } from './components/ExampleCodesSection';
 import { CompilersSection } from './components/CompilersSection';
 import { ProjectsSection } from './components/ProjectsSection';
@@ -114,6 +115,7 @@ export default function App() {
             <HeroSection onNavigate={navigate} />
             <SerialHubSection />
             <ElectronicsLabSection />
+            <PartFinderSection />
             <ExampleCodesSection />
             <CompilersSection />
             <ProjectsSection onNavigate={navigate} />

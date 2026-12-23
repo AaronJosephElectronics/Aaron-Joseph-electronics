@@ -16,6 +16,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
   const navItems = [
     { href: '#hubs', label: 'Hubs' },
     { href: '#calculators', label: 'Calculators' },
+    { href: '#part-finders', label: 'Part Finders' },
     { href: '#codes', label: 'Codes' },
     { href: '#compilers', label: 'Compilers' },
     { href: '#projects', label: 'Projects' },

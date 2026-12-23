@@ -53,11 +53,11 @@ export const SerialHubSection: React.FC = () => {
   const [showTimestamps, setShowTimestamps] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const [copiedLog, setCopiedLog] = useState(false);
-  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const logContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (autoScroll) {
-      logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (autoScroll && logs.length > 0 && logContainerRef.current) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
   }, [logs, autoScroll]);
 
@@ -434,7 +434,10 @@ export const SerialHubSection: React.FC = () => {
             </div>
 
             {/* Log area */}
-            <div className="h-[290px] overflow-y-auto bg-[#1F2328] text-slate-100 p-4 text-xs leading-relaxed space-y-1">
+            <div
+              ref={logContainerRef}
+              className="h-[290px] overflow-y-auto bg-[#1F2328] text-slate-100 p-4 text-xs leading-relaxed space-y-1"
+            >
               {logs.length === 0 ? (
                 <p className="text-slate-400">
                   No messages yet. Connect a board using USB, BLE, or Wi-Fi on the left, then send a command or push a headline from the News section.
@@ -458,7 +461,6 @@ export const SerialHubSection: React.FC = () => {
                   );
                 })
               )}
-              <div ref={logEndRef} />
             </div>
 
             {/* Quick commands + TX input */}

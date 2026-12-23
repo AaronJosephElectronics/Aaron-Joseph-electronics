@@ -1,7 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  RESISTOR_COLORS,
-  calculate4BandResistor,
   calculate555Astable,
   calculate555Monostable,
   calculateCurrentFromPR,
@@ -28,7 +26,6 @@ type CalcTab =
   | 'converter'
   | 'timer555'
   | 'divider'
-  | 'resistor'
   | 'lc'
   | 'rc_led';
 
@@ -43,7 +40,6 @@ export const ElectronicsLabSection: React.FC = () => {
     { id: 'converter', label: t.calculators.tabs.converter },
     { id: 'timer555', label: t.calculators.tabs.timer555 },
     { id: 'divider', label: t.calculators.tabs.divider },
-    { id: 'resistor', label: t.calculators.tabs.resistor },
     { id: 'lc', label: t.calculators.tabs.lc },
     { id: 'rc_led', label: t.calculators.tabs.rc_led },
   ];
@@ -78,12 +74,6 @@ export const ElectronicsLabSection: React.FC = () => {
   const [divVin, setDivVin] = useState(12);
   const [divR1, setDivR1] = useState(10000);
   const [divR2, setDivR2] = useState(5000);
-
-  // Resistor Color Code state
-  const [band1, setBand1] = useState('brown');
-  const [band2, setBand2] = useState('black');
-  const [multiplier, setMultiplier] = useState('red');
-  const [tolerance, setTolerance] = useState('gold');
 
   // LC Resonance state
   const [inductanceUh, setInductanceUh] = useState(47);
@@ -132,11 +122,6 @@ export const ElectronicsLabSection: React.FC = () => {
     [divVin, divR1, divR2]
   );
 
-  const resistorResult = useMemo(
-    () => calculate4BandResistor(band1, band2, multiplier, tolerance),
-    [band1, band2, multiplier, tolerance]
-  );
-
   const lcResult = useMemo(
     () => calculateLcResonance(inductanceUh, capacitanceNf),
     [inductanceUh, capacitanceNf]
@@ -151,11 +136,6 @@ export const ElectronicsLabSection: React.FC = () => {
     () => calculateLedResistor(ledVs, ledVf, ledIfMa),
     [ledVs, ledVf, ledIfMa]
   );
-
-  const band1Color = RESISTOR_COLORS.find((c) => c.id === band1)?.hex ?? '#78350F';
-  const band2Color = RESISTOR_COLORS.find((c) => c.id === band2)?.hex ?? '#18181B';
-  const multColor = RESISTOR_COLORS.find((c) => c.id === multiplier)?.hex ?? '#DC2626';
-  const tolColor = RESISTOR_COLORS.find((c) => c.id === tolerance)?.hex ?? '#CA8A04';
 
   return (
     <section id="calculators" className="py-16 lg:py-20 border-b border-slate-200 bg-[#F6F7F9]">
@@ -192,7 +172,7 @@ export const ElectronicsLabSection: React.FC = () => {
                   onClick={() => setActiveTool(tab.id)}
                   className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     selected
-                      ? 'bg-slate-900 text-white'
+                      ? 'bg-[#075985] text-white shadow-sm'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                   }`}
                 >
@@ -200,6 +180,12 @@ export const ElectronicsLabSection: React.FC = () => {
                 </button>
               );
             })}
+            <a
+              href="#part-finders"
+              className="ml-auto px-3.5 py-2 text-xs font-semibold rounded-lg text-[#075985] bg-[#F0F9FF] hover:bg-[#E0F2FE] border border-sky-200 transition-colors whitespace-nowrap shrink-0"
+            >
+              Part Finders ↓
+            </a>
           </div>
         </div>
 
@@ -835,105 +821,7 @@ export const ElectronicsLabSection: React.FC = () => {
           </div>
         )}
 
-        {/* 6. RESISTOR COLOR CODE */}
-        {activeTool === 'resistor' && (
-          <div className="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-5 flex flex-col items-center justify-center p-6 rounded-xl bg-[#F6F7F9] border border-slate-200">
-              <svg viewBox="0 0 320 100" className="w-full max-w-[280px] h-auto" role="img" aria-label="4-band resistor preview">
-                <line x1="10" y1="50" x2="70" y2="50" stroke="#94A3B8" strokeWidth="6" strokeLinecap="round" />
-                <line x1="250" y1="50" x2="310" y2="50" stroke="#94A3B8" strokeWidth="6" strokeLinecap="round" />
-                <rect x="65" y="24" width="190" height="52" rx="14" fill="#E7C9A9" stroke="#C29B70" strokeWidth="2" />
-                <rect x="92" y="24" width="16" height="52" fill={band1Color} />
-                <rect x="128" y="24" width="16" height="52" fill={band2Color} />
-                <rect x="164" y="24" width="16" height="52" fill={multColor} />
-                <rect x="214" y="24" width="16" height="52" fill={tolColor} />
-              </svg>
-              <div className="mt-5 text-center">
-                <p className="text-xs text-slate-500">Calculated Resistance</p>
-                <p className="text-3xl font-bold text-slate-900 mt-1">
-                  {resistorResult.formatted}{' '}
-                  <span className="text-lg font-medium text-slate-500">{resistorResult.toleranceText}</span>
-                </p>
-              </div>
-            </div>
-
-            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="res-b1" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Band 1 (1st Digit)
-                </label>
-                <select
-                  id="res-b1"
-                  value={band1}
-                  onChange={(e) => setBand1(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-white text-slate-900"
-                >
-                  {RESISTOR_COLORS.filter((c) => c.digit !== null && c.digit > 0).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label} ({c.digit})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="res-b2" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Band 2 (2nd Digit)
-                </label>
-                <select
-                  id="res-b2"
-                  value={band2}
-                  onChange={(e) => setBand2(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-white text-slate-900"
-                >
-                  {RESISTOR_COLORS.filter((c) => c.digit !== null).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label} ({c.digit})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="res-mult" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Band 3 (Multiplier)
-                </label>
-                <select
-                  id="res-mult"
-                  value={multiplier}
-                  onChange={(e) => setMultiplier(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-white text-slate-900"
-                >
-                  {RESISTOR_COLORS.filter((c) => c.multiplier !== null).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label} (×{c.multiplier})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="res-tol" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Band 4 (Tolerance)
-                </label>
-                <select
-                  id="res-tol"
-                  value={tolerance}
-                  onChange={(e) => setTolerance(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-white text-slate-900"
-                >
-                  {RESISTOR_COLORS.filter((c) => c.tolerancePercent !== null).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label} (±{c.tolerancePercent}%)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 7. LC RESONANCE */}
+        {/* 6. LC RESONANCE */}
         {activeTool === 'lc' && (
           <div className="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">

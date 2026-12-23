@@ -158,7 +158,7 @@ export const StJosephAppDemoPage: React.FC = () => {
   const [cmdInput, setCmdInput] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const nextLogId = useRef(2);
-  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const logContainerRef = useRef<HTMLDivElement | null>(null);
 
   const boardMeta = useMemo(() => BOARDS.find((b) => b.name === board) ?? BOARDS[0], [board]);
 
@@ -183,7 +183,9 @@ export const StJosephAppDemoPage: React.FC = () => {
   }, [board, boardMeta.transports, transport]);
 
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (logs.length > 0 && logContainerRef.current) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+    }
   }, [logs]);
 
   const addLog = (tag: LogLine['tag'], text: string) => {
@@ -736,7 +738,10 @@ export const StJosephAppDemoPage: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="h-[270px] overflow-y-auto rounded-xl bg-[#1F2328] text-slate-100 p-3 text-xs space-y-1">
+                <div
+                  ref={logContainerRef}
+                  className="h-[270px] overflow-y-auto rounded-xl bg-[#1F2328] text-slate-100 p-3 text-xs space-y-1"
+                >
                   {logs.length === 0 ? (
                     <p className="text-slate-400">Log cleared.</p>
                   ) : (
@@ -758,7 +763,6 @@ export const StJosephAppDemoPage: React.FC = () => {
                       </div>
                     ))
                   )}
-                  <div ref={logEndRef} />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">

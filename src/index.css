@@ -4,6 +4,22 @@ html {
   scroll-behavior: smooth;
 }
 
+@keyframes signboard-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.signboard-marquee-track {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  animation: signboard-marquee 10s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

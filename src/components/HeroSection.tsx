@@ -23,11 +23,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onNavigate }) => {
       cta: 'Browse News',
     },
     {
-      title: 'Calculators',
-      description: 'Fast everyday electronics tools for Ohm’s law, dividers, LEDs, power, and more.',
-      href: '#calculators',
+      title: 'Calculators & Part Finders',
+      description: 'Circuit math plus dedicated resistor, SMD, capacitor, transistor, regulator, diode, IC & I²C finders.',
+      href: '#part-finders',
       icon: <Calculator className="w-5 h-5 text-[#075985]" aria-hidden="true" />,
-      cta: 'Open Calculators',
+      cta: 'Open Part Finders',
     },
     {
       title: 'Example Codes & Projects',

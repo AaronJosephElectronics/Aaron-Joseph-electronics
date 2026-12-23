@@ -1,21 +1,13 @@
 # Aaron Joseph Electronics — St. Joseph ESP
 
-[![Project: St. Joseph ESP](https://img.shields.io/badge/Aaron%20Joseph%20Electronics-St.%20Joseph%20ESP-075985?style=for-the-badge)](https://ais-pre-7khq2no5rbb6mqdnysdxnd-719585603636.asia-northeast1.run.app)
-[![Live Website](https://img.shields.io/badge/Website-Visit%20App-0F172A?style=for-the-badge)](https://ais-pre-7khq2no5rbb6mqdnysdxnd-719585603636.asia-northeast1.run.app)
+![Project: St. Joseph ESP](https://img.shields.io/badge/Aaron%20Joseph%20Electronics-St.%20Joseph%20ESP-075985?style=for-the-badge)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
 Personal electronics engineering platform by **Aaron Joseph Electronics (AJE)**.  
-**St. Joseph ESP** is an original hardware project (not an Espressif product)—a programmable handheld ESP32 enclosure with a built-in screen, keypad, and joystick ready to program and control external electronics.
+**St. Joseph ESP** is an original hardware project—a programmable handheld ESP32 enclosure with a built-in screen, keypad, and joystick ready to program and control external electronics.
 
 ### 🪙 Two Sides of One Coin (Hardware + Website)
 Unlike standalone electronics projects, **St. Joseph ESP** and the **Aaron Joseph Electronics** website depend directly on each other—every version of St. Joseph ESP needs the website to unlock its full capabilities in a simple, easy-to-use interface (USB/BLE/Wi-Fi Serial Hubs, live News & Weather feeds pushed straight to the 1.8" screen, interactive simulator, GPIO/LED control demos, calculators, and companion tools).
-
----
-
-## 🌐 Website Links
-
-* **Preview App (AI Studio Share):**  
-  👉 [https://ais-pre-7khq2no5rbb6mqdnysdxnd-719585603636.asia-northeast1.run.app](https://ais-pre-7khq2no5rbb6mqdnysdxnd-719585603636.asia-northeast1.run.app)
 
 ---
 

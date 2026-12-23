@@ -27,6 +27,8 @@ export interface ResistorResult {
   ohms: number;
   formatted: string;
   toleranceText: string;
+  minFormatted: string;
+  maxFormatted: string;
 }
 
 export function formatResistance(ohms: number): string {
@@ -70,7 +72,82 @@ export function calculate4BandResistor(
     ohms,
     formatted: formatResistance(ohms),
     toleranceText: `±${tol}%`,
+    minFormatted: formatResistance(ohms * (1 - tol / 100)),
+    maxFormatted: formatResistance(ohms * (1 + tol / 100)),
   };
+}
+
+export function calculate5BandResistor(
+  band1Id: string,
+  band2Id: string,
+  band3Id: string,
+  multiplierId: string,
+  toleranceId: string
+): ResistorResult {
+  const b1 = RESISTOR_COLORS.find((c) => c.id === band1Id)?.digit ?? 1;
+  const b2 = RESISTOR_COLORS.find((c) => c.id === band2Id)?.digit ?? 0;
+  const b3 = RESISTOR_COLORS.find((c) => c.id === band3Id)?.digit ?? 0;
+  const mult = RESISTOR_COLORS.find((c) => c.id === multiplierId)?.multiplier ?? 10;
+  const tol = RESISTOR_COLORS.find((c) => c.id === toleranceId)?.tolerancePercent ?? 1;
+
+  const ohms = (b1 * 100 + b2 * 10 + b3) * mult;
+  return {
+    ohms,
+    formatted: formatResistance(ohms),
+    toleranceText: `±${tol}%`,
+    minFormatted: formatResistance(ohms * (1 - tol / 100)),
+    maxFormatted: formatResistance(ohms * (1 + tol / 100)),
+  };
+}
+
+export function parseResistanceInput(raw: string): number | null {
+  const clean = raw.trim().toLowerCase().replace(/Ω|ohm|ohms|\s+/g, '');
+  if (!clean) return null;
+  const match = clean.match(/^(\d+(?:\.\d+)?)(m|k|r)?$/i);
+  if (!match) return null;
+  const num = Number.parseFloat(match[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const suffix = (match[2] || '').toLowerCase();
+  const factor = suffix === 'm' ? 1_000_000 : suffix === 'k' ? 1_000 : 1;
+  return num * factor;
+}
+
+export function findResistorBandsFromValue(
+  ohmsInput: number,
+  bandCount: 4 | 5
+): { band1: string; band2: string; band3: string; multiplier: string } | null {
+  if (!Number.isFinite(ohmsInput) || ohmsInput < 0.1 || ohmsInput > 999_000_000) {
+    return null;
+  }
+
+  const multCandidates = RESISTOR_COLORS.filter((c) => c.multiplier !== null);
+  let best: { band1: string; band2: string; band3: string; multiplier: string; error: number } | null = null;
+
+  for (const m of multCandidates) {
+    const mult = m.multiplier!;
+    const scaled = Math.round(ohmsInput / mult);
+    const minDigits = bandCount === 4 ? 10 : 100;
+    const maxDigits = bandCount === 4 ? 99 : 999;
+    if (scaled < minDigits || scaled > maxDigits) continue;
+
+    const str = String(scaled);
+    const d1 = Number(str[0]);
+    const d2 = Number(str[1]);
+    const d3 = bandCount === 5 ? Number(str[2]) : 0;
+
+    const c1 = RESISTOR_COLORS.find((c) => c.digit === d1);
+    const c2 = RESISTOR_COLORS.find((c) => c.digit === d2);
+    const c3 = RESISTOR_COLORS.find((c) => c.digit === d3);
+    if (!c1 || !c2 || !c3) continue;
+
+    const approx = scaled * mult;
+    const err = Math.abs(approx - ohmsInput);
+    if (!best || err < best.error) {
+      best = { band1: c1.id, band2: c2.id, band3: c3.id, multiplier: m.id, error: err };
+    }
+  }
+
+  return best ? { band1: best.band1, band2: best.band2, band3: best.band3, multiplier: best.multiplier } : null;
 }
 
 export interface Timer555AstableResult {
