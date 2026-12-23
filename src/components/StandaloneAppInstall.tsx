@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, X } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export type StandaloneAppId = 'esp' | 'led';
@@ -93,21 +93,19 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
   className = '',
 }) => {
   const meta = STANDALONE_APP_META[app];
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, installPhase, isIOS, install } =
+    usePWAInstall();
   const [showModal, setShowModal] = useState(false);
 
-  if (isInstalled && isActiveRoute) {
+  if (isInstalled && isActiveRoute && installPhase !== 'installed') {
     return null;
   }
 
   const handleClick = async () => {
-    // On the standalone app's own route, launch the native browser install immediately in 1 click.
     if (isActiveRoute) {
+      if (installPhase === 'installed') return;
       if (isInstallable) {
-        const accepted = await install();
-        if (!accepted) {
-          setShowModal(true);
-        }
+        await install();
         return;
       }
       setShowModal(true);
@@ -128,8 +126,22 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
     }
   };
 
-  const buttonStyle =
-    isActiveRoute && isInstallable
+  const isBusy = isActiveRoute && (installPhase === 'prompting' || installPhase === 'installing');
+  const isDone = isActiveRoute && installPhase === 'installed';
+
+  const buttonLabel = isDone
+    ? 'Installed'
+    : isActiveRoute && installPhase === 'installing'
+      ? 'Installing…'
+      : isActiveRoute && installPhase === 'prompting'
+        ? 'Waiting…'
+        : isActiveRoute && installPhase === 'started_bg'
+          ? 'Install Started'
+          : 'Install App';
+
+  const buttonStyle = isDone
+    ? 'text-emerald-800 bg-emerald-50 border-emerald-300'
+    : isActiveRoute && (isInstallable || isBusy)
       ? 'text-white bg-[#075985] hover:bg-[#0C4A6E] border-[#075985]'
       : 'text-[#075985] bg-white hover:bg-[#F0F9FF] border-[#075985]/30';
 
@@ -138,10 +150,17 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
       <button
         type="button"
         onClick={() => void handleClick()}
-        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border rounded-lg transition-colors whitespace-nowrap ${buttonStyle} ${className}`}
+        disabled={isBusy}
+        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border rounded-lg transition-colors whitespace-nowrap disabled:opacity-85 ${buttonStyle} ${className}`}
       >
-        <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-        <span>Install App</span>
+        {isDone ? (
+          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+        ) : isBusy ? (
+          <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+        ) : (
+          <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+        )}
+        <span>{buttonLabel}</span>
       </button>
 
       {showModal && (

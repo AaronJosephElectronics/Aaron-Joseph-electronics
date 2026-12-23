@@ -21,7 +21,7 @@ import { StJosephAppDemoPage } from './components/StJosephAppDemoPage';
 import { StJosephLedDemoPage } from './components/StJosephLedDemoPage';
 import { WeatherStationPage } from './components/WeatherStationPage';
 import { Footer } from './components/Footer';
-import { OfflineIndicator } from './hooks/usePWAInstall';
+import { InstallStatusBanner, OfflineIndicator, usePWAInstall } from './hooks/usePWAInstall';
 
 function viewFromLocation(): AppView {
   if (typeof window === 'undefined') return 'home';
@@ -37,6 +37,7 @@ function viewFromLocation(): AppView {
 
 export default function App() {
   const [view, setView] = useState<AppView>(() => viewFromLocation());
+  const { installPhase, resetInstallStatus } = usePWAInstall();
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -229,6 +230,17 @@ export default function App() {
       </main>
 
       <Footer onNavigate={navigate} />
+      <InstallStatusBanner
+        appName={
+          view === 'st-joseph-esp'
+            ? 'St. Joseph ESP'
+            : view === 'st-joseph-led'
+              ? 'St. Joseph LED'
+              : 'Aaron Joseph Electronics'
+        }
+        phase={installPhase}
+        onDismiss={resetInstallStatus}
+      />
       <OfflineIndicator />
     </div>
   );
