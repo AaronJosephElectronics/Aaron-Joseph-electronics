@@ -1,0 +1,31 @@
+{
+  "id": "/st-joseph-led",
+  "name": "St. Joseph LED",
+  "short_name": "St. Joseph LED",
+  "description": "St. Joseph LED standalone controller app by Aaron Joseph Electronics.",
+  "theme_color": "#FFFFFF",
+  "background_color": "#FFFFFF",
+  "display": "standalone",
+  "start_url": "/#/st-joseph-led",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/st-joseph-led-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/st-joseph-led-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/st-joseph-led-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

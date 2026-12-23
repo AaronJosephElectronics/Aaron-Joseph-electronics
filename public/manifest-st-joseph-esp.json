@@ -1,0 +1,31 @@
+{
+  "id": "/st-joseph-esp",
+  "name": "St. Joseph ESP",
+  "short_name": "St. Joseph ESP",
+  "description": "St. Joseph ESP standalone companion app by Aaron Joseph Electronics.",
+  "theme_color": "#FFFFFF",
+  "background_color": "#FFFFFF",
+  "display": "standalone",
+  "start_url": "/#/st-joseph-app-demo",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/st-joseph-esp-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/st-joseph-esp-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/st-joseph-esp-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

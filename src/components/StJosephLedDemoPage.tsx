@@ -55,6 +55,7 @@ import {
   PRESET_SWATCHES,
   SegmentMotion,
 } from '../utils/stJosephLedData';
+import { StandaloneAppIcon, StandaloneAppInstallButton } from './StandaloneAppInstall';
 
 type DemoTab = 'setup' | 'upload' | 'control' | 'maker';
 
@@ -682,19 +683,23 @@ export const StJosephLedDemoPage: React.FC = () => {
       <div className="max-w-[1140px] mx-auto px-4 sm:px-5 space-y-4">
         {/* Compact Header */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="space-y-1 max-w-2xl">
-            <p className="text-[11px] font-semibold text-[#075985]">
-              Interactive LED Demo · Simulated Board &amp; Strip
-            </p>
-            <h1 className="text-xl sm:text-2xl font-bold text-[#1F2328] tracking-tight">
-              St joseph LED
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600 leading-snug">
-              Medium hardware photo picker, pre-flash wiring test, 5V power guard, zero-compiler USB/OTA upload, direct Bluetooth control, synced Custom Colours, and AI Custom Code Maker.
-            </p>
+          <div className="flex items-center gap-3.5 max-w-2xl">
+            <StandaloneAppIcon app="led" size="sm" />
+            <div className="space-y-1">
+              <p className="text-[11px] font-semibold text-[#075985]">
+                Standalone App · Aaron Joseph Electronics
+              </p>
+              <h1 className="text-xl sm:text-2xl font-bold text-[#1F2328] tracking-tight">
+                St. Joseph LED
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-600 leading-snug">
+                Medium hardware photo picker, pre-flash wiring test, 5V power guard, zero-compiler USB/OTA upload, direct Bluetooth control, synced Custom Colours, and AI Custom Code Maker.
+              </p>
+            </div>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <StandaloneAppInstallButton app="led" isActiveRoute />
             {selectedBoard.supportsBle ? (
               <button
                 type="button"

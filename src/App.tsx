@@ -43,6 +43,49 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  useEffect(() => {
+    const meta =
+      view === 'st-joseph-app-demo'
+        ? {
+            manifest: '/manifest-st-joseph-esp.json',
+            appleIcon: '/st-joseph-esp-apple.png',
+            title: 'St. Joseph ESP — Aaron Joseph Electronics',
+            appTitle: 'St. Joseph ESP',
+          }
+        : view === 'st-joseph-led'
+          ? {
+              manifest: '/manifest-st-joseph-led.json',
+              appleIcon: '/st-joseph-led-apple.png',
+              title: 'St. Joseph LED — Aaron Joseph Electronics',
+              appTitle: 'St. Joseph LED',
+            }
+          : {
+              manifest: '/manifest.webmanifest',
+              appleIcon: '/apple-touch-icon.png',
+              title: 'Aaron Joseph Electronics — Tools, Serial Hubs & St. Joseph ESP',
+              appTitle: 'Aaron Joseph Electronics',
+            };
+
+    document.title = meta.title;
+
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (manifestLink) {
+      manifestLink.setAttribute('href', meta.manifest);
+    }
+
+    const appleIconLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (appleIconLink) {
+      appleIconLink.setAttribute('href', meta.appleIcon);
+    }
+
+    const appleTitleMeta = document.querySelector<HTMLMetaElement>(
+      'meta[name="apple-mobile-web-app-title"]'
+    );
+    if (appleTitleMeta) {
+      appleTitleMeta.setAttribute('content', meta.appTitle);
+    }
+  }, [view]);
+
   const navigate = useCallback((nextView: AppView, anchor?: string) => {
     setView(nextView);
     if (nextView === 'st-joseph-esp') {

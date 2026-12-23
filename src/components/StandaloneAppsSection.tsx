@@ -1,7 +1,8 @@
 import React from 'react';
-import { ArrowRight, Cpu, Lightbulb, Smartphone } from 'lucide-react';
+import { ArrowRight, Cpu } from 'lucide-react';
 import { AjeLogo } from './AjeLogo';
 import { AppView } from './Navbar';
+import { StandaloneAppIcon, StandaloneAppInstallButton } from './StandaloneAppInstall';
 
 interface StandaloneAppsSectionProps {
   onNavigate: (view: AppView, anchor?: string) => void;
@@ -28,9 +29,7 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
           <article className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-6 shadow-sm hover:border-[#075985]/40 transition-colors">
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-4">
-                <div className="w-12 h-12 rounded-xl bg-[#F0F9FF] border border-[#075985]/15 flex items-center justify-center shrink-0">
-                  <Smartphone className="w-6 h-6 text-[#075985]" aria-hidden="true" />
-                </div>
+                <StandaloneAppIcon app="esp" size="md" />
                 <span className="text-xs font-semibold text-[#075985] tracking-wide uppercase">
                   Standalone App
                 </span>
@@ -48,15 +47,19 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-slate-100">
+            <div className="flex flex-wrap items-center gap-2.5 pt-4 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => onNavigate('st-joseph-app-demo')}
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors"
               >
-                <span>Open St. Joseph ESP App</span>
+                <span>Open App</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
+              <StandaloneAppInstallButton
+                app="esp"
+                onOpenAppPage={() => onNavigate('st-joseph-app-demo')}
+              />
               <button
                 type="button"
                 onClick={() => onNavigate('st-joseph-esp')}
@@ -72,9 +75,7 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
           <article className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-6 shadow-sm hover:border-[#075985]/40 transition-colors">
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-4">
-                <div className="w-12 h-12 rounded-xl bg-[#F0F9FF] border border-[#075985]/15 flex items-center justify-center shrink-0">
-                  <Lightbulb className="w-6 h-6 text-[#075985]" aria-hidden="true" />
-                </div>
+                <StandaloneAppIcon app="led" size="md" />
                 <span className="text-xs font-semibold text-[#075985] tracking-wide uppercase">
                   Standalone App
                 </span>
@@ -92,15 +93,19 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-slate-100">
+            <div className="flex flex-wrap items-center gap-2.5 pt-4 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => onNavigate('st-joseph-led')}
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors"
               >
-                <span>Open St. Joseph LED App</span>
+                <span>Open App</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
+              <StandaloneAppInstallButton
+                app="led"
+                onOpenAppPage={() => onNavigate('st-joseph-led')}
+              />
             </div>
           </article>
         </div>
