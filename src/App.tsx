@@ -37,14 +37,10 @@ function viewFromLocation(): AppView {
 
 export default function App() {
   const [view, setView] = useState<AppView>(() => viewFromLocation());
-  const [installHighlight, setInstallHighlight] = useState<boolean>(() =>
-    typeof window !== 'undefined' && window.location.search.includes('install=1')
-  );
 
   useEffect(() => {
     const onLocationChange = () => {
       setView(viewFromLocation());
-      setInstallHighlight(window.location.search.includes('install=1'));
     };
     window.addEventListener('hashchange', onLocationChange);
     window.addEventListener('popstate', onLocationChange);
@@ -178,35 +174,6 @@ export default function App() {
                     ? 'Hardware Project · Weather Station'
                     : 'Separate Demo · St. Joseph Coding App Demo'}
             </span>
-          </div>
-        </div>
-      )}
-
-      {installHighlight && (view === 'st-joseph-esp' || view === 'st-joseph-led') && (
-        <div className="bg-[#075985] text-white border-b border-sky-900/30">
-          <div className="max-w-[1200px] mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-sm font-medium">
-              Ready to install{' '}
-              <strong>{view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}</strong> on
-              your device.
-            </span>
-            <div className="flex items-center gap-2">
-              <StandaloneAppInstallButton
-                app={view === 'st-joseph-esp' ? 'esp' : 'led'}
-                isActiveRoute
-                className="!bg-white !text-[#075985] !border-white hover:!bg-sky-50"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setInstallHighlight(false);
-                  window.history.replaceState(null, '', window.location.pathname);
-                }}
-                className="text-xs text-sky-100 hover:text-white underline underline-offset-2 px-1"
-              >
-                Dismiss
-              </button>
-            </div>
           </div>
         </div>
       )}

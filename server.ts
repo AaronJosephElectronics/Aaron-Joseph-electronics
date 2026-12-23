@@ -607,6 +607,15 @@ async function startServer() {
     return out;
   }
 
+  app.get(['/manifest-st-joseph-esp.json', '/manifest-st-joseph-led.json'], (req, res) => {
+    const fileName = req.path.slice(1);
+    const filePath = isProduction
+      ? path.resolve(__dirname, 'dist', fileName)
+      : path.resolve(__dirname, 'public', fileName);
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.sendFile(filePath);
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

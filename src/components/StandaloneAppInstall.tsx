@@ -114,10 +114,10 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
       return;
     }
 
-    // From the home page, load the standalone app's real HTML route so the browser binds
-    // the native install prompt directly to St. Joseph ESP / St. Joseph LED (not the main AJE app).
+    // From the home page, open the standalone app's own route so Chrome binds the native
+    // install prompt directly to St. Joseph ESP / St. Joseph LED (not the main AJE app).
     if (typeof window !== 'undefined') {
-      window.location.assign(`${meta.path}?install=1`);
+      window.location.assign(meta.path);
       return;
     }
 
@@ -128,12 +128,17 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
     }
   };
 
+  const buttonStyle =
+    isActiveRoute && isInstallable
+      ? 'text-white bg-[#075985] hover:bg-[#0C4A6E] border-[#075985]'
+      : 'text-[#075985] bg-white hover:bg-[#F0F9FF] border-[#075985]/30';
+
   return (
     <>
       <button
         type="button"
         onClick={() => void handleClick()}
-        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold text-[#075985] bg-white hover:bg-[#F0F9FF] border border-[#075985]/30 rounded-lg transition-colors whitespace-nowrap ${className}`}
+        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border rounded-lg transition-colors whitespace-nowrap ${buttonStyle} ${className}`}
       >
         <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>Install App</span>
