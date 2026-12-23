@@ -388,10 +388,10 @@ export const NewsSection: React.FC<NewsSectionProps> = ({ onOpenWeatherStation }
   const remainingArticles = articles.slice(1);
 
   return (
-    <section id="news" className="py-20 lg:py-24 border-b border-slate-200 bg-white">
+    <section id="news" className="py-20 lg:py-24 border-b border-slate-200 bg-news-wire">
       <div className="max-w-[1200px] mx-auto px-6">
         {/* Bold High-Visibility Dark Masthead Banner with Dedicated News Logo */}
-        <div className="rounded-2xl bg-[#111318] border border-slate-800 p-6 sm:p-8 text-slate-100 mb-8">
+        <div className="rounded-2xl bg-news-masthead border border-slate-800 p-6 sm:p-8 text-slate-100 mb-8">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-slate-800">
             <div className="flex items-start sm:items-center gap-4 sm:gap-5">
               <NewsWireLogo />

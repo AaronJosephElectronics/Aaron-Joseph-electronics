@@ -125,7 +125,7 @@ export const SerialHubSection: React.FC = () => {
   ];
 
   return (
-    <section id="hubs" className="py-16 lg:py-20 bg-[#F4F5F6] border-b border-slate-200">
+    <section id="hubs" className="py-16 lg:py-20 bg-breadboard-grid border-b border-slate-200">
       <div className="max-w-[1200px] mx-auto px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>

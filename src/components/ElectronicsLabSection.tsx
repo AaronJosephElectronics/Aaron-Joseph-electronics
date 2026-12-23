@@ -138,7 +138,7 @@ export const ElectronicsLabSection: React.FC = () => {
   );
 
   return (
-    <section id="calculators" className="py-16 lg:py-20 border-b border-slate-200 bg-[#F6F7F9]">
+    <section id="calculators" className="py-16 lg:py-20 border-b border-slate-200 bg-blueprint-grid">
       <div className="max-w-[1200px] mx-auto px-6">
         <div className="flex flex-col gap-5 mb-8">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">

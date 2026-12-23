@@ -14,6 +14,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const navItems = [
+    { href: '#weather-station', label: 'Weather' },
     { href: '#hubs', label: 'Hubs' },
     { href: '#calculators', label: 'Calculators' },
     { href: '#part-finders', label: 'Part Finders' },
@@ -49,7 +50,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
           </span>
         </a>
 
-        <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-5">
+        <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-4 xl:gap-5">
           {navItems.map((item) => (
             <a
               key={item.href}

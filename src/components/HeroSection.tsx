@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Calculator, Code2, Newspaper, Usb } from 'lucide-react';
+import { ArrowRight, Calculator, CloudSun, Code2, Usb } from 'lucide-react';
 import { AjeLogo } from './AjeLogo';
 
 interface HeroSectionProps {
@@ -16,11 +16,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onNavigate }) => {
       cta: 'Open Hubs',
     },
     {
-      title: 'News for Projects',
-      description: 'Live local, national, and world headlines ready to send to connected microcontrollers.',
-      href: '#news',
-      icon: <Newspaper className="w-5 h-5 text-[#075985]" aria-hidden="true" />,
-      cta: 'Browse News',
+      title: 'Live Weather Station',
+      description: 'Real-time temperature, humidity, pressure, and wind—ready for your ESP32 with no coding.',
+      href: '#weather-station',
+      icon: <CloudSun className="w-5 h-5 text-[#075985]" aria-hidden="true" />,
+      cta: 'Open Weather Station',
     },
     {
       title: 'Calculators & Part Finders',
@@ -40,7 +40,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onNavigate }) => {
 
   return (
     <>
-      <section id="overview" className="bg-[#ECECEC] border-b border-slate-200/80 py-16 sm:py-24 px-6">
+      <section id="overview" className="bg-pcb-hero border-b border-slate-200/80 py-16 sm:py-24 px-6">
         <div className="max-w-2xl mx-auto text-center space-y-6">
           <div className="flex flex-col items-center gap-1">
             <AjeLogo className="w-64 sm:w-80 h-auto text-[#075985]" strokeWidth={11} />

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { AppView, Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
+import { WeatherStationSpotlight } from './components/WeatherStationSpotlight';
 import { SerialHubSection } from './components/SerialHubSection';
 import { NewsSection } from './components/NewsSection';
 import { ElectronicsLabSection } from './components/ElectronicsLabSection';
@@ -113,6 +114,7 @@ export default function App() {
         {view === 'home' && (
           <>
             <HeroSection onNavigate={navigate} />
+            <WeatherStationSpotlight onOpenWeatherStation={() => navigate('weather-station')} />
             <SerialHubSection />
             <ElectronicsLabSection />
             <PartFinderSection />

@@ -20,6 +20,72 @@ html {
   animation: signboard-marquee 10s linear infinite;
 }
 
+/* Electronics workbench background surfaces (proportional to each tool section) */
+.bg-pcb-hero {
+  background-color: #eceff3;
+  background-image:
+    radial-gradient(ellipse 66% 58% at 50% 42%, rgba(255, 255, 255, 0.72) 0%, rgba(236, 239, 243, 0.22) 60%, rgba(226, 232, 240, 0.62) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='200' viewBox='0 0 320 200'%3E%3Cg fill='none' stroke='%23075985' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 50h320M0 100h320M0 150h320M80 0v200M160 0v200M240 0v200' stroke-opacity='0.09' stroke-width='1'/%3E%3Cpath d='M0 100c25-34 55-34 80 0c25 34 55 34 80 0c25-34 55-34 80 0c25 34 55 34 80 0' stroke-opacity='0.22' stroke-width='1.75'/%3E%3Cpath d='M0 152h32v-24h48v24h48v-24h48v24h48v-24h48v24h48' stroke-opacity='0.14' stroke-width='1.5'/%3E%3Cpath d='M74 50h12M80 44v12M234 50h12M240 44v12M154 100h12M160 94v12' stroke-opacity='0.24' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 100% 100%, 320px 200px;
+}
+
+.bg-breadboard-grid {
+  background-color: #f3f5f7;
+  background-image:
+    radial-gradient(rgba(7, 89, 133, 0.28) 1.35px, transparent 1.35px),
+    radial-gradient(rgba(15, 23, 42, 0.14) 1.5px, transparent 1.5px);
+  background-size: 24px 24px, 120px 120px;
+  background-position: 0 0, 12px 12px;
+}
+
+.bg-blueprint-grid {
+  background-color: #f4f7fa;
+  background-image:
+    linear-gradient(to right, rgba(7, 89, 133, 0.11) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(7, 89, 133, 0.11) 1px, transparent 1px),
+    linear-gradient(to right, rgba(7, 89, 133, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(7, 89, 133, 0.22) 1px, transparent 1px);
+  background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+}
+
+/* Part Finders datasheet background: smaller, angled electronic component symbols (no PCB traces) */
+.bg-component-sheet {
+  background-color: #f8fafc;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='180' viewBox='0 0 220 180'%3E%3Cg fill='none' stroke='%23075985' stroke-opacity='0.16' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='translate(28 26) rotate(-22) scale(0.52)'%3E%3Cpath d='M-28 0h10l4-9 6 18 6-18 6 18 6-18 4 9h10'/%3E%3C/g%3E%3Cg transform='translate(94 24) rotate(18) scale(0.54)'%3E%3Cpath d='M-20 0h15M-5-12v24M5-12v24M5 0h15'/%3E%3C/g%3E%3Cg transform='translate(166 28) rotate(-18) scale(0.54)'%3E%3Cpath d='M-22 0h14M-8-11v22l16-11zM8-11v22M8 0h14'/%3E%3C/g%3E%3Cg transform='translate(56 72) rotate(16) scale(0.52)'%3E%3Cpath d='M-28 0h7a5 5 0 0 1 10 0a5 5 0 0 1 10 0a5 5 0 0 1 10 0a5 5 0 0 1 10 0h7'/%3E%3C/g%3E%3Cg transform='translate(128 68) rotate(-20) scale(0.52)'%3E%3Cpath d='M-22-7h10M-22 7h10M-12-14v28l26-14zM14 0h10'/%3E%3C/g%3E%3Cg transform='translate(194 76) rotate(22) scale(0.54)'%3E%3Cpath d='M0-14v14M-12 0h24M-8 6h16M-4 12h8'/%3E%3C/g%3E%3Cg transform='translate(28 118) rotate(-16) scale(0.5)'%3E%3Cpath d='M-20 0h12M-8-9v18l14-9zM6-9v18M6 0h12M2-13l6-7M9-11l6-7'/%3E%3C/g%3E%3Cg transform='translate(94 116) rotate(20) scale(0.52)'%3E%3Ccircle cx='2' cy='0' r='14'/%3E%3Cpath d='M-20 0h14M-6-9v18M-6-4l12-8v-7M-6 4l12 8v7'/%3E%3C/g%3E%3Cg transform='translate(160 120) rotate(-26) scale(0.5)'%3E%3Cpath d='M-28 0h10l4-9 6 18 6-18 6 18 6-18 4 9h10'/%3E%3C/g%3E%3Cg transform='translate(46 156) rotate(14) scale(0.5)'%3E%3Crect x='-12' y='-10' width='24' height='20' rx='2'/%3E%3Cpath d='M-19-5h7M-19 5h7M12-5h7M12 5h7'/%3E%3C/g%3E%3Cg transform='translate(124 156) rotate(-14) scale(0.5)'%3E%3Cpath d='M-20 0h15M-5-12v24M5-12v24M5 0h15'/%3E%3C/g%3E%3Cg transform='translate(192 154) rotate(18) scale(0.48)'%3E%3Cpath d='M-28 0h7a5 5 0 0 1 10 0a5 5 0 0 1 10 0a5 5 0 0 1 10 0a5 5 0 0 1 10 0h7'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+  background-size: 220px 180px;
+}
+
+.bg-weather-radar {
+  background-color: #0b2545;
+  background-image:
+    radial-gradient(circle at 82% 50%, rgba(56, 189, 248, 0.34) 0%, rgba(56, 189, 248, 0.14) 30%, transparent 60%),
+    repeating-radial-gradient(circle at 82% 50%, transparent 0, transparent 52px, rgba(186, 230, 253, 0.2) 53.5px, transparent 55px),
+    linear-gradient(to right, transparent 81.9%, rgba(186, 230, 253, 0.12) 82%, transparent 82.1%),
+    linear-gradient(to bottom, transparent 49.6%, rgba(186, 230, 253, 0.12) 50%, transparent 50.4%),
+    linear-gradient(135deg, #0b2545 0%, #0c4a6e 58%, #075985 100%);
+}
+
+/* Dedicated News Wire background: subtle pressroom column rules + radio broadcast arcs */
+.bg-news-wire {
+  background-color: #faf9f6;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='220' viewBox='0 0 320 220'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath d='M0 44h320M0 110h320M0 176h320' stroke='%230f172a' stroke-opacity='0.06' stroke-width='1' stroke-dasharray='3 6'/%3E%3Cpath d='M80 0v220M160 0v220M240 0v220' stroke='%230f172a' stroke-opacity='0.055' stroke-width='1'/%3E%3Cpath d='M22 92a22 22 0 0 1 0-32M14 100a34 34 0 0 1 0-48M58 60a22 22 0 0 1 0 32M66 52a34 34 0 0 1 0 48' stroke='%23b45309' stroke-opacity='0.14' stroke-width='1.5'/%3E%3Ccircle cx='40' cy='76' r='3.5' fill='%23b45309' fill-opacity='0.22' stroke='none'/%3E%3Cpath d='M180 156c18-16 32-16 50 0s32 16 50 0' stroke='%23075985' stroke-opacity='0.15' stroke-width='1.5'/%3E%3Crect x='176' y='28' width='52' height='4' rx='2' fill='%230f172a' fill-opacity='0.08' stroke='none'/%3E%3Crect x='176' y='37' width='36' height='3' rx='1.5' fill='%230f172a' fill-opacity='0.06' stroke='none'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 320px 220px;
+}
+
+.bg-news-masthead {
+  background-color: #111318;
+  background-image:
+    radial-gradient(circle at 88% 28%, rgba(251, 191, 36, 0.16) 0%, transparent 45%),
+    repeating-radial-gradient(circle at 88% 28%, transparent 0, transparent 36px, rgba(251, 191, 36, 0.12) 37px, transparent 38.5px),
+    linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(135deg, #111318 0%, #161b26 60%, #111827 100%);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px, 100% 100%;
+}
+
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

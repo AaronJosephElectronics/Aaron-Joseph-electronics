@@ -264,6 +264,7 @@ async function startServer() {
   }
 
   const weatherCache = new Map<string, { expiresAt: number; payload: WeatherApiPayload }>();
+  let openMeteoCooldownUntil = 0;
 
   function wmoCodeToCondition(code: number, isDay: number): { text: string; luxBase: number } {
     if (code === 0) return { text: isDay ? 'Clear Sky' : 'Clear Night', luxBase: isDay ? 72000 : 12 };
@@ -275,6 +276,81 @@ async function startServer() {
     if (code >= 71 && code <= 77) return { text: 'Snow', luxBase: isDay ? 18000 : 5 };
     if (code >= 95) return { text: 'Thunderstorm', luxBase: isDay ? 3500 : 2 };
     return { text: 'Fair', luxBase: isDay ? 32000 : 6 };
+  }
+
+  async function fetchWttrFallback(
+    lat: number,
+    lon: number,
+    cityLabel: string
+  ): Promise<WeatherApiPayload> {
+    const wttrUrl = `https://wttr.in/${lat.toFixed(4)},${lon.toFixed(4)}?format=j1`;
+    const wttrRes = await fetch(wttrUrl, {
+      signal: AbortSignal.timeout(9000),
+      headers: { 'User-Agent': 'AaronJosephElectronics-Weather/1.0' },
+    });
+    if (!wttrRes.ok) {
+      throw new Error(`wttr HTTP ${wttrRes.status}`);
+    }
+    const wttrJson = (await wttrRes.json()) as {
+      current_condition?: Array<{
+        temp_C?: string;
+        humidity?: string;
+        pressure?: string;
+        windspeedKmph?: string;
+        precipMM?: string;
+        weatherDesc?: Array<{ value?: string }>;
+      }>;
+      weather?: Array<{
+        hourly?: Array<{ tempC?: string; humidity?: string }>;
+      }>;
+    };
+    const cur = wttrJson.current_condition?.[0];
+    if (!cur || cur.temp_C === undefined) {
+      throw new Error('Incomplete wttr telemetry');
+    }
+    const tempC = Number.parseFloat(cur.temp_C);
+    const humidityPct = Math.round(Number.parseFloat(cur.humidity ?? '60'));
+    const pressureHpa = Math.round(Number.parseFloat(cur.pressure ?? '1013'));
+    const windKmh = Math.round(Number.parseFloat(cur.windspeedKmph ?? '0'));
+    const precipMm = Number.parseFloat(cur.precipMM ?? '0');
+    const conditionText = cur.weatherDesc?.[0]?.value?.trim() || 'Fair';
+    const condLower = conditionText.toLowerCase();
+    const rainState: 'dry' | 'light' | 'heavy' =
+      precipMm >= 2.5 || condLower.includes('heavy')
+        ? 'heavy'
+        : precipMm > 0 || condLower.includes('rain') || condLower.includes('drizzle') || condLower.includes('shower')
+          ? 'light'
+          : 'dry';
+    const lightLux = condLower.includes('clear') || condLower.includes('sun')
+      ? 55000
+      : condLower.includes('rain') || condLower.includes('overcast')
+        ? 9000
+        : 28000;
+
+    const hourlyRaw = wttrJson.weather?.[0]?.hourly ?? [];
+    const history = hourlyRaw.slice(0, 8).map((h) => ({
+      tempC: Number.parseFloat(h.tempC ?? String(tempC)),
+      humidityPct: Math.round(Number.parseFloat(h.humidity ?? String(humidityPct))),
+    }));
+    if (history.length === 0) {
+      history.push({ tempC: +tempC.toFixed(1), humidityPct });
+    }
+
+    return {
+      cityLabel,
+      provider: 'wttr.in Live Weather',
+      updatedAt: new Date().toISOString(),
+      conditionText,
+      readings: {
+        tempC: +tempC.toFixed(1),
+        humidityPct,
+        pressureHpa,
+        windKmh,
+        rain: rainState,
+        lightLux,
+      },
+      history,
+    };
   }
 
   app.get('/api/weather', async (req, res) => {
@@ -296,23 +372,23 @@ async function startServer() {
       return;
     }
 
+    const cityLower = city.toLowerCase();
+    const knownPlace = edition.code === 'IN' ? resolveKnownIndianPlace(city) : null;
+
+    let lat: number = hasExplicitCoords
+      ? rawLat
+      : knownPlace?.lat ?? (edition.code === 'IN' ? 10.5914 : 51.5072);
+    let lon: number = hasExplicitCoords
+      ? rawLon
+      : knownPlace?.lon ?? (edition.code === 'IN' ? 76.159 : -0.1276);
+    let cityLabel: string = hasExplicitCoords
+      ? rawLabel || knownPlace?.fullLabel || city
+      : knownPlace
+        ? rawLabel || knownPlace.fullLabel
+        : city;
+
     try {
-      const cityLower = city.toLowerCase();
-      const knownPlace = edition.code === 'IN' ? resolveKnownIndianPlace(city) : null;
-
-      let lat: number;
-      let lon: number;
-      let cityLabel: string;
-
-      if (hasExplicitCoords) {
-        lat = rawLat;
-        lon = rawLon;
-        cityLabel = rawLabel || knownPlace?.fullLabel || city;
-      } else if (knownPlace) {
-        lat = knownPlace.lat;
-        lon = knownPlace.lon;
-        cityLabel = rawLabel || knownPlace.fullLabel;
-      } else {
+      if (!hasExplicitCoords && !knownPlace && Date.now() >= openMeteoCooldownUntil) {
         const searchQuery = cityLower === 'kerala' || cityLower === 'keralam' ? 'Thrissur' : city;
         const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
           searchQuery
@@ -321,108 +397,120 @@ async function startServer() {
           signal: AbortSignal.timeout(9000),
           headers: { 'User-Agent': 'AaronJosephElectronics-Weather/1.0' },
         });
-        if (!geoRes.ok) throw new Error(`Geocoding HTTP ${geoRes.status}`);
-        const geoJson = (await geoRes.json()) as {
-          results?: Array<{
-            name: string;
-            country?: string;
-            country_code?: string;
-            admin1?: string;
-            latitude: number;
-            longitude: number;
-          }>;
-        };
-
-        const list = Array.isArray(geoJson.results) ? geoJson.results : [];
-        const preferred =
-          list.find((r) => (r.country_code || '').toUpperCase() === edition.code) || list[0];
-
-        lat = preferred?.latitude ?? (edition.code === 'IN' ? 10.5914 : 51.5072);
-        lon = preferred?.longitude ?? (edition.code === 'IN' ? 76.159 : -0.1276);
-        cityLabel =
-          rawLabel ||
-          (preferred
-            ? [preferred.name, preferred.admin1, preferred.country].filter(Boolean).join(', ')
-            : city);
+        if (geoRes.status === 429) {
+          openMeteoCooldownUntil = Date.now() + 5 * 60 * 1000;
+        } else if (geoRes.ok) {
+          const geoJson = (await geoRes.json()) as {
+            results?: Array<{
+              name: string;
+              country?: string;
+              country_code?: string;
+              admin1?: string;
+              latitude: number;
+              longitude: number;
+            }>;
+          };
+          const list = Array.isArray(geoJson.results) ? geoJson.results : [];
+          const preferred =
+            list.find((r) => (r.country_code || '').toUpperCase() === edition.code) || list[0];
+          if (preferred) {
+            lat = preferred.latitude;
+            lon = preferred.longitude;
+            cityLabel =
+              rawLabel ||
+              [preferred.name, preferred.admin1, preferred.country].filter(Boolean).join(', ');
+          }
+        }
       }
 
-      const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,rain,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m&past_hours=15&forecast_hours=1&timezone=auto`;
-      const wxRes = await fetch(wxUrl, {
-        signal: AbortSignal.timeout(9000),
-        headers: { 'User-Agent': 'AaronJosephElectronics-Weather/1.0' },
-      });
-      if (!wxRes.ok) throw new Error(`Weather HTTP ${wxRes.status}`);
-      const wxJson = (await wxRes.json()) as {
-        current?: {
-          temperature_2m?: number;
-          relative_humidity_2m?: number;
-          surface_pressure?: number;
-          wind_speed_10m?: number;
-          rain?: number;
-          precipitation?: number;
-          weather_code?: number;
-          is_day?: number;
-        };
-        hourly?: {
-          temperature_2m?: number[];
-          relative_humidity_2m?: number[];
-        };
-      };
-
-      const cur = wxJson.current;
-      if (!cur || typeof cur.temperature_2m !== 'number') {
-        throw new Error('Incomplete weather telemetry');
-      }
-
-      const rainMm = Math.max(cur.rain ?? 0, cur.precipitation ?? 0);
-      const rainState: 'dry' | 'light' | 'heavy' =
-        rainMm >= 2.5 ? 'heavy' : rainMm > 0 || (cur.weather_code ?? 0) >= 51 ? 'light' : 'dry';
-
-      const wmo = wmoCodeToCondition(cur.weather_code ?? 0, cur.is_day ?? 1);
-
-      const temps = wxJson.hourly?.temperature_2m || [];
-      const hums = wxJson.hourly?.relative_humidity_2m || [];
-      const history: Array<{ tempC: number; humidityPct: number }> = [];
-      const len = Math.min(temps.length, hums.length);
-      for (let i = Math.max(0, len - 16); i < len; i++) {
-        history.push({
-          tempC: +(temps[i] ?? cur.temperature_2m).toFixed(1),
-          humidityPct: Math.round(hums[i] ?? cur.relative_humidity_2m ?? 60),
+      if (Date.now() >= openMeteoCooldownUntil) {
+        const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,rain,precipitation,weather_code,is_day&hourly=temperature_2m,relative_humidity_2m&past_hours=15&forecast_hours=1&timezone=auto`;
+        const wxRes = await fetch(wxUrl, {
+          signal: AbortSignal.timeout(9000),
+          headers: { 'User-Agent': 'AaronJosephElectronics-Weather/1.0' },
         });
-      }
-      if (history.length === 0) {
-        history.push({
-          tempC: +cur.temperature_2m.toFixed(1),
-          humidityPct: Math.round(cur.relative_humidity_2m ?? 60),
-        });
+
+        if (wxRes.status === 429) {
+          // Activate 5-minute cooldown and fall through to wttr.in backup
+          openMeteoCooldownUntil = Date.now() + 5 * 60 * 1000;
+        } else if (wxRes.ok) {
+          const wxJson = (await wxRes.json()) as {
+            current?: {
+              temperature_2m?: number;
+              relative_humidity_2m?: number;
+              surface_pressure?: number;
+              wind_speed_10m?: number;
+              rain?: number;
+              precipitation?: number;
+              weather_code?: number;
+              is_day?: number;
+            };
+            hourly?: {
+              temperature_2m?: number[];
+              relative_humidity_2m?: number[];
+            };
+          };
+
+          const cur = wxJson.current;
+          if (cur && typeof cur.temperature_2m === 'number') {
+            const rainMm = Math.max(cur.rain ?? 0, cur.precipitation ?? 0);
+            const rainState: 'dry' | 'light' | 'heavy' =
+              rainMm >= 2.5 ? 'heavy' : rainMm > 0 || (cur.weather_code ?? 0) >= 51 ? 'light' : 'dry';
+            const wmo = wmoCodeToCondition(cur.weather_code ?? 0, cur.is_day ?? 1);
+
+            const temps = wxJson.hourly?.temperature_2m || [];
+            const hums = wxJson.hourly?.relative_humidity_2m || [];
+            const history: Array<{ tempC: number; humidityPct: number }> = [];
+            const len = Math.min(temps.length, hums.length);
+            for (let i = Math.max(0, len - 16); i < len; i++) {
+              history.push({
+                tempC: +(temps[i] ?? cur.temperature_2m).toFixed(1),
+                humidityPct: Math.round(hums[i] ?? cur.relative_humidity_2m ?? 60),
+              });
+            }
+            if (history.length === 0) {
+              history.push({
+                tempC: +cur.temperature_2m.toFixed(1),
+                humidityPct: Math.round(cur.relative_humidity_2m ?? 60),
+              });
+            }
+
+            const payload: WeatherApiPayload = {
+              cityLabel,
+              provider: 'Open-Meteo Live Weather',
+              updatedAt: new Date().toISOString(),
+              conditionText: wmo.text,
+              readings: {
+                tempC: +cur.temperature_2m.toFixed(1),
+                humidityPct: Math.round(cur.relative_humidity_2m ?? 60),
+                pressureHpa: Math.round(cur.surface_pressure ?? 1013),
+                windKmh: Math.round(cur.wind_speed_10m ?? 0),
+                rain: rainState,
+                lightLux: wmo.luxBase,
+              },
+              history,
+            };
+
+            weatherCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, payload });
+            res.json(payload);
+            return;
+          }
+        }
       }
 
-      const payload: WeatherApiPayload = {
-        cityLabel,
-        provider: 'Open-Meteo Live Weather',
-        updatedAt: new Date().toISOString(),
-        conditionText: wmo.text,
-        readings: {
-          tempC: +cur.temperature_2m.toFixed(1),
-          humidityPct: Math.round(cur.relative_humidity_2m ?? 60),
-          pressureHpa: Math.round(cur.surface_pressure ?? 1013),
-          windKmh: Math.round(cur.wind_speed_10m ?? 0),
-          rain: rainState,
-          lightLux: wmo.luxBase,
-        },
-        history,
-      };
-
-      weatherCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, payload });
-      res.json(payload);
-    } catch (err) {
-      console.warn('Weather upstream failed:', err instanceof Error ? err.message : err);
+      // Secondary live weather fallback when Open-Meteo is rate-limited (429) or unreachable
+      const wttrPayload = await fetchWttrFallback(lat, lon, cityLabel);
+      weatherCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, payload: wttrPayload });
+      res.json(wttrPayload);
+    } catch {
       if (cached) {
         res.json(cached.payload);
         return;
       }
-      res.status(502).json({
-        error: 'Could not reach live weather service right now. Try refreshing or switch to Simulator mode.',
+      // Return 200 fallback hint so the client silently fetches directly from Open-Meteo without noisy 502 errors
+      res.json({
+        fallback: 'client',
+        error: 'Server weather temporarily rate-limited; using direct browser fetch.',
       });
     }
   });
