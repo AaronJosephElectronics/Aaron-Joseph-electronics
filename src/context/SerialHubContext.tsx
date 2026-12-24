@@ -269,8 +269,11 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                   }
                 }
               }
-            } catch {
-              // port closed or unplugged
+            } catch (readErr) {
+              const readMsg = readErr instanceof Error ? readErr.message : '';
+              if (readMsg) {
+                pushLog('sys', 'usb', `USB read stopped: ${readMsg}`);
+              }
             } finally {
               setUsbConnected(false);
               setUsbStatus('Disconnected');

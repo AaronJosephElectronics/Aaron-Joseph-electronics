@@ -51,6 +51,7 @@ interface UsbInTransferResult {
 interface UsbDeviceLike {
   vendorId: number;
   productId: number;
+  opened?: boolean;
   productName?: string;
   manufacturerName?: string;
   configuration: UsbConfigurationLike | null;
@@ -109,8 +110,8 @@ export interface WebUsbSerialPort {
   driver: UsbSerialDriverKind;
   open: (options: { baudRate: number }) => Promise<void>;
   close: () => Promise<void>;
-  readable: ReadableStream<Uint8Array>;
-  writable: WritableStream<Uint8Array>;
+  readonly readable: ReadableStream<Uint8Array> | null;
+  readonly writable: WritableStream<Uint8Array> | null;
 }
 
 export function isWebUsbSupported(): boolean {
@@ -263,10 +264,10 @@ async function configureSerialChip(
     await device.controlTransferOut({
       requestType: 'vendor',
       recipient: 'interface',
-      request: 0x07, // SET_MHS: DTR+RTS
-      value: 0x0303,
+      request: 0x07, // SET_MHS: deassert DTR/RTS so ESP32 runs normally
+      value: 0x0300,
       index: controlInterface,
-    });
+    }).catch(() => undefined);
     return;
   }
 
@@ -306,7 +307,7 @@ async function configureSerialChip(
       request: 0xa4,
       value: 0x00ff, // Deassert DTR/RTS so ESP32 does not stay in reset
       index: 0,
-    });
+    }).catch(() => undefined);
     return;
   }
 
@@ -336,15 +337,14 @@ async function configureSerialChip(
     await device.controlTransferOut({
       requestType: 'vendor',
       recipient: 'device',
-      request: 0x01, // MODEM_CTRL: DTR+RTS
-      value: 0x0303,
+      request: 0x01, // MODEM_CTRL: deassert DTR/RTS
+      value: 0x0300,
       index: controlInterface + 1,
-    });
+    }).catch(() => undefined);
     return;
   }
 
   if (driver === 'pl2303') {
-    // Basic Prolific PL2303 line coding (best-effort)
     try {
       const lineCoding = new Uint8Array(7);
       new DataView(lineCoding.buffer).setUint32(0, baudRate, true);
@@ -386,10 +386,10 @@ async function configureSerialChip(
   await device.controlTransferOut({
     requestType: 'class',
     recipient: 'interface',
-    request: 0x22, // SET_CONTROL_LINE_STATE (DTR + RTS)
-    value: 0x0003,
+    request: 0x22, // SET_CONTROL_LINE_STATE (DTR=1, RTS=0)
+    value: 0x0001,
     index: controlInterface,
-  });
+  }).catch(() => undefined);
 }
 
 export async function requestWebUsbSerialPort(
@@ -408,70 +408,14 @@ export async function requestWebUsbSerialPort(
   const pidHex = device.productId.toString(16).padStart(4, '0').toUpperCase();
   const deviceName = device.productName || `${chipLabel} (${vidHex}:${pidHex})`;
 
-  let closed = false;
+  let closed = true;
   let claimedControl = -1;
   let claimedData = -1;
   let outEndpoint = -1;
   let inEndpoint = -1;
   let inPacketSize = 64;
-
-  const readable = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      while (!closed) {
-        try {
-          const result = await device.transferIn(inEndpoint, inPacketSize);
-          if (closed) break;
-          if (result.status === 'stall') {
-            if (device.clearHalt) {
-              await device.clearHalt('in', inEndpoint).catch(() => undefined);
-            }
-            continue;
-          }
-          if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
-            const raw = new Uint8Array(
-              result.data.buffer,
-              result.data.byteOffset,
-              result.data.byteLength
-            );
-            if (driver === 'ftdi') {
-              // FTDI prepends 2 modem/line status bytes to every bulk IN packet
-              if (raw.byteLength > 2) {
-                controller.enqueue(raw.slice(2));
-              }
-            } else {
-              controller.enqueue(raw.slice());
-            }
-          }
-        } catch {
-          if (!closed) {
-            closed = true;
-            try {
-              controller.close();
-            } catch {
-              // ignore stream close errors
-            }
-          }
-          break;
-        }
-      }
-    },
-    cancel() {
-      closed = true;
-    },
-  });
-
-  const writable = new WritableStream<Uint8Array>({
-    async write(chunk) {
-      if (closed) return;
-      const copy = new Uint8Array(chunk.byteLength);
-      copy.set(chunk);
-      const res = await device.transferOut(outEndpoint, copy);
-      if (res.status === 'stall' && device.clearHalt) {
-        await device.clearHalt('out', outEndpoint).catch(() => undefined);
-        await device.transferOut(outEndpoint, copy);
-      }
-    },
-  });
+  let readableStream: ReadableStream<Uint8Array> | null = null;
+  let writableStream: WritableStream<Uint8Array> | null = null;
 
   return {
     chipLabel,
@@ -479,27 +423,122 @@ export async function requestWebUsbSerialPort(
     vendorId: device.vendorId,
     productId: device.productId,
     driver,
-    readable,
-    writable,
+    get readable() {
+      return readableStream;
+    },
+    get writable() {
+      return writableStream;
+    },
     async open({ baudRate }: { baudRate: number }) {
-      await device.open();
+      closed = false;
+      if (!device.opened) {
+        await device.open();
+      }
       if (!device.configuration) {
         await device.selectConfiguration(device.configurations[0]?.configurationValue ?? 1);
       }
       const endpoints = findEndpoints(device, driver);
-      if (endpoints.controlInterface !== endpoints.dataInterface) {
-        await device.claimInterface(endpoints.controlInterface);
-        claimedControl = endpoints.controlInterface;
+
+      try {
+        if (endpoints.controlInterface !== endpoints.dataInterface) {
+          await device.claimInterface(endpoints.controlInterface);
+          claimedControl = endpoints.controlInterface;
+        }
+        await device.claimInterface(endpoints.dataInterface);
+        claimedData = endpoints.dataInterface;
+      } catch (claimErr) {
+        const msg = claimErr instanceof Error ? claimErr.message : String(claimErr);
+        throw new Error(
+          `Android/OS refused USB interface (${msg}). Force-stop any other Serial Monitor app and replug the OTG cable.`
+        );
       }
-      await device.claimInterface(endpoints.dataInterface);
-      claimedData = endpoints.dataInterface;
+
       inEndpoint = endpoints.inEndpoint;
       outEndpoint = endpoints.outEndpoint;
       inPacketSize = endpoints.inPacketSize;
       await configureSerialChip(device, driver, endpoints.controlInterface, baudRate);
+
+      // Create streams ONLY after interfaces are claimed and endpoint numbers are set,
+      // because ReadableStream.start() runs immediately upon construction.
+      readableStream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          let consecutiveErrors = 0;
+          while (!closed) {
+            try {
+              const result = await device.transferIn(inEndpoint, inPacketSize);
+              consecutiveErrors = 0;
+              if (closed) break;
+              if (result.status === 'stall') {
+                if (device.clearHalt) {
+                  await device.clearHalt('in', inEndpoint).catch(() => undefined);
+                }
+                continue;
+              }
+              if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
+                const raw = new Uint8Array(
+                  result.data.buffer,
+                  result.data.byteOffset,
+                  result.data.byteLength
+                );
+                if (driver === 'ftdi') {
+                  // FTDI prepends 2 modem/line status bytes to every bulk IN packet
+                  if (raw.byteLength > 2) {
+                    controller.enqueue(raw.slice(2));
+                  }
+                } else {
+                  controller.enqueue(raw.slice());
+                }
+              }
+            } catch (err) {
+              if (closed) break;
+              consecutiveErrors += 1;
+              if (consecutiveErrors < 3 && device.opened !== false) {
+                await new Promise((r) => setTimeout(r, 25));
+                continue;
+              }
+              closed = true;
+              try {
+                controller.error(err);
+              } catch {
+                try {
+                  controller.close();
+                } catch {
+                  // ignore
+                }
+              }
+              break;
+            }
+          }
+          if (closed) {
+            try {
+              controller.close();
+            } catch {
+              // ignore already closed/errored stream
+            }
+          }
+        },
+        cancel() {
+          closed = true;
+        },
+      });
+
+      writableStream = new WritableStream<Uint8Array>({
+        async write(chunk) {
+          if (closed) return;
+          const copy = new Uint8Array(chunk.byteLength);
+          copy.set(chunk);
+          const res = await device.transferOut(outEndpoint, copy);
+          if (res.status === 'stall' && device.clearHalt) {
+            await device.clearHalt('out', outEndpoint).catch(() => undefined);
+            await device.transferOut(outEndpoint, copy);
+          }
+        },
+      });
     },
     async close() {
       closed = true;
+      readableStream = null;
+      writableStream = null;
       try {
         if (claimedData !== -1) {
           await device.releaseInterface(claimedData);
