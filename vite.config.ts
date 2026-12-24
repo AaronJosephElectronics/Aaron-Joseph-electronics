@@ -67,7 +67,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
-          navigateFallbackDenylist: [/^\/api\//, /^\/manifest-/, /^\/st-joseph-(esp|led)/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/manifest-/, /^\/st-joseph-(esp|led)/, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

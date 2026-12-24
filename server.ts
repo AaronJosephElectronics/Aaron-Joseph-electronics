@@ -576,10 +576,28 @@ async function startServer() {
 
   function applyStandaloneManifestHtml(
     html: string,
-    override: { manifest: string; appleIcon: string; icon: string; title: string; appTitle: string }
+    override: { manifest: string; appleIcon: string; icon: string; title: string; appTitle: string },
+    routePath: string
   ): string {
+    const fullUrl = `https://aaron-joseph-electronics.onrender.com${routePath}`;
     let out = html
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${override.title}</title>`)
+      .replace(
+        /(<link\s+rel="canonical"\s+href=")[^"]*(")/i,
+        `$1${fullUrl}$2`
+      )
+      .replace(
+        /(<meta\s+property="og:url"\s+content=")[^"]*(")/i,
+        `$1${fullUrl}$2`
+      )
+      .replace(
+        /(<meta\s+property="og:title"\s+content=")[^"]*(")/i,
+        `$1${override.title}$2`
+      )
+      .replace(
+        /(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i,
+        `$1${override.title}$2`
+      )
       .replace(
         /(<meta\s+name="apple-mobile-web-app-title"\s+content=")[^"]*(")/i,
         `$1${override.appTitle}$2`
@@ -632,7 +650,7 @@ async function startServer() {
         if (!override) return next();
         const rawHtml = await fs.promises.readFile(path.resolve(__dirname, 'index.html'), 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
-        res.status(200).set({ 'Content-Type': 'text/html' }).end(applyStandaloneManifestHtml(transformed, override));
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(applyStandaloneManifestHtml(transformed, override, req.path));
       } catch (err) {
         next(err);
       }
@@ -652,7 +670,7 @@ async function startServer() {
       }
       try {
         const rawHtml = fs.readFileSync(distIndexPath, 'utf-8');
-        res.status(200).set({ 'Content-Type': 'text/html' }).send(applyStandaloneManifestHtml(rawHtml, override));
+        res.status(200).set({ 'Content-Type': 'text/html' }).send(applyStandaloneManifestHtml(rawHtml, override, req.path));
       } catch {
         res.sendFile(distIndexPath);
       }

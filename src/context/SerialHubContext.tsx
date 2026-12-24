@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { BLE_NORDIC_UART } from '../utils/firmwareGuideData';
+import { isWebUsbSupported, requestWebUsbSerialPort } from '../utils/webUsbSerial';
 
 export type HubTransport = 'usb' | 'ble' | 'wifi';
 export type LineEnding = '\n' | '\r\n' | '';
@@ -101,13 +102,19 @@ function isValidHttpOrWsUrl(raw: string, mode: 'ws' | 'http'): boolean {
 export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeTransport, setActiveTransport] = useState<HubTransport>('usb');
 
-  const usbSupported = typeof navigator !== 'undefined' && 'serial' in navigator;
+  const webSerialSupported = typeof navigator !== 'undefined' && 'serial' in navigator;
+  const webUsbSupported = isWebUsbSupported();
+  const usbSupported = webSerialSupported || webUsbSupported;
   const bleSupported = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
 
   const [usbConnected, setUsbConnected] = useState(false);
   const [usbBaud, setUsbBaud] = useState(115200);
   const [usbStatus, setUsbStatus] = useState(
-    usbSupported ? 'Ready to connect over USB' : 'Web Serial needs Chrome or Edge on desktop/Android'
+    webSerialSupported
+      ? 'Ready to connect over USB (Web Serial)'
+      : webUsbSupported
+        ? 'Ready for Android OTG via WebUSB (CP210x, CH340, FTDI, CDC)'
+        : 'USB Serial / WebUSB needs Chrome or Edge over HTTPS'
   );
 
   const [bleConnected, setBleConnected] = useState(false);
@@ -183,18 +190,33 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const connectUsb = useCallback(async () => {
     if (!usbSupported) {
-      setUsbStatus('Web Serial is not supported in this browser.');
+      setUsbStatus('USB Serial / WebUSB is not supported in this browser.');
       return;
     }
+
+    const useWebUsb = !webSerialSupported && webUsbSupported;
+
     try {
-      const serialApi = (navigator as Navigator & { serial: { requestPort: () => Promise<SerialPortLike> } }).serial;
-      const port = await serialApi.requestPort();
-      await port.open({ baudRate: usbBaud });
+      let port: SerialPortLike;
+      let label: string;
+
+      if (useWebUsb) {
+        const otgPort = await requestWebUsbSerialPort();
+        await otgPort.open({ baudRate: usbBaud });
+        port = otgPort;
+        label = `OTG WebUSB (${otgPort.deviceName})`;
+      } else {
+        const serialApi = (navigator as Navigator & { serial: { requestPort: () => Promise<SerialPortLike> } }).serial;
+        port = await serialApi.requestPort();
+        await port.open({ baudRate: usbBaud });
+        label = 'USB serial';
+      }
+
       usbPortRef.current = port;
       setUsbConnected(true);
       setActiveTransport('usb');
-      setUsbStatus(`Connected at ${usbBaud} baud`);
-      pushLog('sys', 'usb', `USB serial opened at ${usbBaud} baud`);
+      setUsbStatus(`Connected via ${label} at ${usbBaud} baud`);
+      pushLog('sys', 'usb', `${label} opened at ${usbBaud} baud`);
 
       if (port.readable) {
         const reader = port.readable.getReader();
@@ -227,7 +249,7 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setUsbStatus(msg);
       pushLog('sys', 'usb', `USB error: ${msg}`);
     }
-  }, [pushLog, usbBaud, usbSupported]);
+  }, [pushLog, usbBaud, usbSupported, webSerialSupported, webUsbSupported]);
 
   // ===================== BLE SERIAL (NORDIC UART) =====================
   const disconnectBle = useCallback(async () => {

@@ -182,7 +182,7 @@ export const SerialHubSection: React.FC = () => {
                   <div>
                     <h3 className="text-lg font-bold text-[#1F2328]">USB Serial Hub</h3>
                     <p className="text-sm text-slate-600 mt-1">
-                      Talk over a USB data cable using Web Serial (ESP32, Arduino Uno/Nano, Raspberry Pi Pico).
+                      Talk over a USB or Android OTG data cable using Web Serial on desktop or WebUSB on Android Chrome (CP210x, CH340/CH341, FTDI, and CDC boards).
                     </p>
                   </div>
 
