@@ -42,9 +42,9 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onNavigate }) => {
     <>
       <section id="overview" className="bg-pcb-hero border-b border-slate-200/80 py-16 sm:py-24 px-6">
         <div className="max-w-2xl mx-auto text-center space-y-6">
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-1.5">
             <AjeLogo className="w-64 sm:w-80 h-auto text-[#075985]" strokeWidth={11} />
-            <h1 className="text-3xl sm:text-5xl font-bold text-[#282523] tracking-tight leading-[1.15]">
+            <h1 className="font-serif text-3xl sm:text-5xl font-bold text-[#282523] tracking-normal leading-[1.15]">
               Aaron Joseph Electronics
             </h1>
           </div>

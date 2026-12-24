@@ -689,7 +689,7 @@ export const StJosephLedDemoPage: React.FC = () => {
               <p className="text-[11px] font-semibold text-[#075985]">
                 Standalone App · Aaron Joseph Electronics
               </p>
-              <h1 className="text-xl sm:text-2xl font-bold text-[#1F2328] tracking-tight">
+              <h1 className="font-serif text-xl sm:text-2xl font-bold text-[#1F2328] tracking-normal">
                 St. Joseph LED
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 leading-snug">

@@ -556,12 +556,13 @@ async function startServer() {
 
   const STANDALONE_HTML_OVERRIDES: Record<
     string,
-    { manifest: string; appleIcon: string; icon: string; title: string; appTitle: string }
+    { manifest: string; appleIcon: string; icon: string; socialImage: string; title: string; appTitle: string }
   > = {
     '/st-joseph-esp': {
       manifest: '/manifest-st-joseph-esp.json',
       appleIcon: '/st-joseph-esp-apple.png',
       icon: '/st-joseph-esp-192.png',
+      socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-esp-512.png',
       title: 'St. Joseph ESP — Aaron Joseph Electronics',
       appTitle: 'St. Joseph ESP',
     },
@@ -569,6 +570,7 @@ async function startServer() {
       manifest: '/manifest-st-joseph-led.json',
       appleIcon: '/st-joseph-led-apple.png',
       icon: '/st-joseph-led-192.png',
+      socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-led-512.png',
       title: 'St. Joseph LED — Aaron Joseph Electronics',
       appTitle: 'St. Joseph LED',
     },
@@ -576,7 +578,7 @@ async function startServer() {
 
   function applyStandaloneManifestHtml(
     html: string,
-    override: { manifest: string; appleIcon: string; icon: string; title: string; appTitle: string },
+    override: { manifest: string; appleIcon: string; icon: string; socialImage: string; title: string; appTitle: string },
     routePath: string
   ): string {
     const fullUrl = `https://aaron-joseph-electronics.onrender.com${routePath}`;
@@ -595,8 +597,16 @@ async function startServer() {
         `$1${override.title}$2`
       )
       .replace(
+        /(<meta\s+property="og:image"\s+content=")[^"]*(")/i,
+        `$1${override.socialImage}$2`
+      )
+      .replace(
         /(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i,
         `$1${override.title}$2`
+      )
+      .replace(
+        /(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i,
+        `$1${override.socialImage}$2`
       )
       .replace(
         /(<meta\s+name="apple-mobile-web-app-title"\s+content=")[^"]*(")/i,
@@ -605,6 +615,10 @@ async function startServer() {
       .replace(
         /(<link\s+rel="apple-touch-icon"\s+href=")[^"]*(")/i,
         `$1${override.appleIcon}$2`
+      )
+      .replace(
+        /<link\s+rel="icon"\s+type="image\/svg\+xml"[^>]*>\s*/i,
+        ''
       )
       .replace(
         /(<link\s+rel="icon"\s+type="image\/png"[^>]*href=")[^"]*(")/i,

@@ -4,7 +4,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export type StandaloneAppId = 'esp' | 'led';
 
-const ORIGINAL_PHOTO_SRC = '/assets/aistudio/IMG_20261223_211936_90f9edb5.jpg';
+const ST_JOSEPH_ICON_SRC = '/st-joseph-photo.png';
 const PRODUCTION_BASE_URL = 'https://aaron-joseph-electronics.onrender.com';
 
 export const STANDALONE_APP_META: Record<
@@ -39,8 +39,8 @@ interface StandaloneAppIconProps {
 }
 
 /**
- * Displays the user's unmodified photo directly on a clean layout
- * with the bold app name underneath in the exact AJE logo blue (#075985).
+ * Displays the user's original St. Joseph photo with a plain white background
+ * and the bold serif app name underneath in the exact AJE logo blue (#075985).
  */
 export const StandaloneAppIcon: React.FC<StandaloneAppIconProps> = ({ app, size = 'md' }) => {
   const meta = STANDALONE_APP_META[app];
@@ -56,10 +56,10 @@ export const StandaloneAppIcon: React.FC<StandaloneAppIconProps> = ({ app, size 
 
   const textClass =
     size === 'sm'
-      ? 'text-[7.5px] leading-none'
+      ? 'text-[6.5px] leading-none'
       : size === 'lg'
-        ? 'text-[11px] leading-tight'
-        : 'text-[8.5px] leading-none';
+        ? 'text-[8.5px] leading-tight'
+        : 'text-[7px] leading-none';
 
   return (
     <div
@@ -67,11 +67,11 @@ export const StandaloneAppIcon: React.FC<StandaloneAppIconProps> = ({ app, size 
       aria-label={`${meta.name} app icon`}
     >
       <img
-        src={ORIGINAL_PHOTO_SRC}
+        src={ST_JOSEPH_ICON_SRC}
         alt={meta.name}
         className={`${imgClass} object-contain shrink-0`}
       />
-      <span className={`${textClass} font-bold text-[#075985] tracking-tight whitespace-nowrap`}>
+      <span className={`${textClass} font-serif font-bold text-[#075985] tracking-normal whitespace-nowrap`}>
         {meta.name}
       </span>
     </div>

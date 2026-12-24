@@ -83,6 +83,7 @@ export default function App() {
         ? {
             manifest: '/manifest-st-joseph-esp.json',
             appleIcon: '/st-joseph-esp-apple.png',
+            icon: '/st-joseph-esp-192.png',
             title: 'St. Joseph ESP — Aaron Joseph Electronics',
             appTitle: 'St. Joseph ESP',
           }
@@ -90,12 +91,14 @@ export default function App() {
           ? {
               manifest: '/manifest-st-joseph-led.json',
               appleIcon: '/st-joseph-led-apple.png',
+              icon: '/st-joseph-led-192.png',
               title: 'St. Joseph LED — Aaron Joseph Electronics',
               appTitle: 'St. Joseph LED',
             }
           : {
               manifest: '/manifest.webmanifest',
               appleIcon: '/apple-touch-icon.png',
+              icon: '/pwa-192x192.png',
               title: 'Aaron Joseph Electronics — Tools, Serial Hubs & St. Joseph ESP',
               appTitle: 'Aaron Joseph Electronics',
             };
@@ -110,6 +113,22 @@ export default function App() {
     const appleIconLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (appleIconLink) {
       appleIconLink.setAttribute('href', meta.appleIcon);
+    }
+
+    const pngIconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/png"]');
+    if (pngIconLink) {
+      pngIconLink.setAttribute('href', meta.icon);
+    }
+
+    const svgIconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
+    if (svgIconLink) {
+      if (view === 'st-joseph-esp' || view === 'st-joseph-led') {
+        svgIconLink.setAttribute('type', 'image/png');
+        svgIconLink.setAttribute('href', meta.icon);
+      } else {
+        svgIconLink.setAttribute('type', 'image/svg+xml');
+        svgIconLink.setAttribute('href', '/icon.svg');
+      }
     }
 
     const appleTitleMeta = document.querySelector<HTMLMetaElement>(
@@ -185,8 +204,13 @@ export default function App() {
       {isIndependentApp && (
         <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200">
           <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-sm sm:text-base font-bold text-[#1F2328] truncate">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/st-joseph-photo.png"
+                alt={view === 'st-joseph-esp' ? 'St. Joseph ESP logo' : 'St. Joseph LED logo'}
+                className="w-7 h-8 object-contain shrink-0"
+              />
+              <span className="font-serif text-sm sm:text-base font-bold text-[#1F2328] truncate">
                 {view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}
               </span>
               <span className="hidden sm:inline text-xs font-medium text-slate-500 whitespace-nowrap">
@@ -256,7 +280,7 @@ export default function App() {
                     <p className="text-xs font-semibold text-[#075985]">
                       Original Standalone App · Aaron Joseph Electronics
                     </p>
-                    <h1 className="text-2xl sm:text-3xl font-bold text-[#1F2328] tracking-tight">
+                    <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#1F2328] tracking-normal">
                       St. Joseph ESP
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-600">
@@ -282,8 +306,13 @@ export default function App() {
       {isIndependentApp ? (
         <footer className="bg-white border-t border-slate-200 py-6">
           <div className="max-w-[1200px] mx-auto px-6 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
-            <span className="font-semibold text-[#1F2328]">
-              {view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}
+            <span className="inline-flex items-center gap-2 font-serif font-bold text-[#1F2328]">
+              <img
+                src="/st-joseph-photo.png"
+                alt={view === 'st-joseph-esp' ? 'St. Joseph ESP logo' : 'St. Joseph LED logo'}
+                className="w-5 h-6 object-contain shrink-0"
+              />
+              <span>{view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}</span>
             </span>
             <a
               href={ajeWebsiteUrl}

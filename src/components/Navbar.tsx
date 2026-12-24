@@ -47,7 +47,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
           className="flex items-center gap-2.5 text-[#1F2328] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075985] rounded-md py-1"
         >
           <AjeLogo className="w-8 h-5 text-[#075985] shrink-0" strokeWidth={11} />
-          <span className="text-sm xl:text-base font-bold tracking-tight text-[#1F2328] whitespace-nowrap">
+          <span className="font-serif text-sm xl:text-base font-bold tracking-normal text-[#1F2328] whitespace-nowrap">
             Aaron Joseph Electronics
           </span>
         </a>

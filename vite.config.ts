@@ -28,7 +28,7 @@ export default defineConfig(() => {
           'st-joseph-led-512.png',
           'st-joseph-led-maskable-512.png',
           'st-joseph-led-apple.png',
-          'assets/aistudio/IMG_20261223_211936_90f9edb5.jpg',
+          'st-joseph-photo.png',
           'assets/aistudio/default-app.cpp__2__46a3ae68.txt',
         ],
         manifest: {
