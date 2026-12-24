@@ -129,6 +129,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             <a href="#compilers" onClick={(e) => go(e, 'home', '#compilers')} className="hover:text-[#1F2328]">
               Compilers
             </a>
+            <a href="#uploader" onClick={(e) => go(e, 'home', '#uploader')} className="hover:text-[#075985] font-medium">
+              Upload &amp; Flasher
+            </a>
             <a href="#apps" onClick={(e) => go(e, 'home', '#apps')} className="hover:text-[#075985] font-medium">
               Standalone Apps
             </a>

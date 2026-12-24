@@ -28,6 +28,8 @@ export default defineConfig(() => {
           'st-joseph-led-512.png',
           'st-joseph-led-maskable-512.png',
           'st-joseph-led-apple.png',
+          'assets/aistudio/IMG_20261223_211936_90f9edb5.jpg',
+          'assets/aistudio/default-app.cpp__2__46a3ae68.txt',
         ],
         manifest: {
           id: '/',
@@ -63,12 +65,42 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,txt}'],
+          globIgnores: ['assets/aistudio/**/*'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           navigateFallbackDenylist: [/^\/api\//, /^\/manifest-/, /^\/st-joseph-(esp|led)/, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
           runtimeCaching: [
+            {
+              urlPattern: /^https?:\/\/[^/]+\/st-joseph-(esp|led)\/?(\?.*)?$/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'st-joseph-standalone-pages',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 8,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(thumb|upload)\.wikimedia\.org\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'hardware-photos-cache',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

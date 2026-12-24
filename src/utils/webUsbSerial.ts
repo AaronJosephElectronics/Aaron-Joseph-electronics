@@ -2,10 +2,14 @@
  * Real WebUSB-based OTG Serial bridge for Android Chrome and other browsers
  * where Web Serial (navigator.serial) is unavailable.
  *
+ * Implements SerialPort + setBaudRate + setSignals + getInfo so it works both
+ * with the Serial Monitor Hub AND with esptool-js / MicroPython Raw REPL.
+ *
  * Supports:
  * - Silicon Labs CP210x (CP2102 / CP2104 / CP2108) — NodeMCU-32S, ESP32 DevKits
  * - WCH CH340 / CH341 / CH9102 — Arduino Nano clones, ESP8266, ESP32 boards
  * - FTDI FT232 / FT231X / FT2232 — FTDI adapters & classic boards
+ * - Prolific PL2303
  * - USB CDC-ACM — Arduino Uno R3/R4, Raspberry Pi Pico, ESP32-S2/S3/C3/C6 native USB
  */
 
@@ -110,6 +114,12 @@ export interface WebUsbSerialPort {
   driver: UsbSerialDriverKind;
   open: (options: { baudRate: number }) => Promise<void>;
   close: () => Promise<void>;
+  setBaudRate: (baudRate: number) => Promise<void>;
+  setSignals: (signals: {
+    dataTerminalReady?: boolean;
+    requestToSend?: boolean;
+  }) => Promise<void>;
+  getInfo: () => { usbVendorId: number; usbProductId: number };
   readonly readable: ReadableStream<Uint8Array> | null;
   readonly writable: WritableStream<Uint8Array> | null;
 }
@@ -156,7 +166,6 @@ function findEndpoints(
   let outEndpoint = -1;
   let inPacketSize = 64;
 
-  // Prefer CDC data interface (class 0x0A) for CDC-ACM devices
   for (const iface of config.interfaces) {
     const alt = iface.alternate ?? iface.alternates[0];
     if (!alt) continue;
@@ -188,7 +197,6 @@ function findEndpoints(
 }
 
 function encodeCh34xBaud(baudRate: number): { a: number; b: number } {
-  // Exact WCH CH340/CH341 divisor calculation based on Linux ch341.c
   const CH341_BAUDBASE_FACTOR = 1532620800;
   const CH341_BAUDBASE_DIVMAX = 3;
   let factor = Math.floor(CH341_BAUDBASE_FACTOR / baudRate);
@@ -217,20 +225,13 @@ function encodeFtdiBaud(baudRate: number): { value: number; index: number } {
   };
 }
 
-async function configureSerialChip(
+async function applyBaudRateRaw(
   device: UsbDeviceLike,
   driver: UsbSerialDriverKind,
   controlInterface: number,
   baudRate: number
 ): Promise<void> {
   if (driver === 'cp210x') {
-    await device.controlTransferOut({
-      requestType: 'vendor',
-      recipient: 'interface',
-      request: 0x00, // IFC_ENABLE
-      value: 0x0001,
-      index: controlInterface,
-    });
     const baudBuf = new Uint8Array(4);
     new DataView(baudBuf.buffer).setUint32(0, baudRate, true);
     try {
@@ -254,31 +255,10 @@ async function configureSerialChip(
         index: controlInterface,
       });
     }
-    await device.controlTransferOut({
-      requestType: 'vendor',
-      recipient: 'interface',
-      request: 0x03, // SET_LINE_CTL: 8N1
-      value: 0x0800,
-      index: controlInterface,
-    });
-    await device.controlTransferOut({
-      requestType: 'vendor',
-      recipient: 'interface',
-      request: 0x07, // SET_MHS: deassert DTR/RTS so ESP32 runs normally
-      value: 0x0300,
-      index: controlInterface,
-    }).catch(() => undefined);
     return;
   }
 
   if (driver === 'ch34x') {
-    await device.controlTransferOut({
-      requestType: 'vendor',
-      recipient: 'device',
-      request: 0xa1,
-      value: 0,
-      index: 0,
-    });
     const { a, b } = encodeCh34xBaud(baudRate);
     await device.controlTransferOut({
       requestType: 'vendor',
@@ -294,6 +274,129 @@ async function configureSerialChip(
       value: 0x0f2c,
       index: b,
     });
+    return;
+  }
+
+  if (driver === 'ftdi') {
+    const { value, index } = encodeFtdiBaud(baudRate);
+    await device.controlTransferOut({
+      requestType: 'vendor',
+      recipient: 'device',
+      request: 0x03,
+      value,
+      index: (index << 8) | (controlInterface + 1),
+    });
+    return;
+  }
+
+  const lineCoding = new Uint8Array(7);
+  new DataView(lineCoding.buffer).setUint32(0, baudRate, true);
+  lineCoding[4] = 0;
+  lineCoding[5] = 0;
+  lineCoding[6] = 8;
+  await device
+    .controlTransferOut(
+      {
+        requestType: 'class',
+        recipient: 'interface',
+        request: 0x20,
+        value: 0,
+        index: controlInterface,
+      },
+      lineCoding
+    )
+    .catch(() => undefined);
+}
+
+async function applySignalsRaw(
+  device: UsbDeviceLike,
+  driver: UsbSerialDriverKind,
+  controlInterface: number,
+  dtr: boolean,
+  rts: boolean
+): Promise<void> {
+  if (driver === 'cp210x') {
+    const val = 0x0300 | (dtr ? 0x0001 : 0) | (rts ? 0x0002 : 0);
+    await device.controlTransferOut({
+      requestType: 'vendor',
+      recipient: 'interface',
+      request: 0x07, // SET_MHS
+      value: val,
+      index: controlInterface,
+    });
+    return;
+  }
+
+  if (driver === 'ch34x') {
+    const ctrl = (dtr ? 0x20 : 0) | (rts ? 0x40 : 0);
+    await device.controlTransferOut({
+      requestType: 'vendor',
+      recipient: 'device',
+      request: 0xa4,
+      value: (~ctrl) & 0xff,
+      index: 0,
+    });
+    return;
+  }
+
+  if (driver === 'ftdi') {
+    const val = 0x0300 | (dtr ? 0x0001 : 0) | (rts ? 0x0002 : 0);
+    await device.controlTransferOut({
+      requestType: 'vendor',
+      recipient: 'device',
+      request: 0x01,
+      value: val,
+      index: controlInterface + 1,
+    });
+    return;
+  }
+
+  const val = (dtr ? 0x0001 : 0) | (rts ? 0x0002 : 0);
+  await device
+    .controlTransferOut({
+      requestType: 'class',
+      recipient: 'interface',
+      request: 0x22,
+      value: val,
+      index: controlInterface,
+    })
+    .catch(() => undefined);
+}
+
+async function configureSerialChip(
+  device: UsbDeviceLike,
+  driver: UsbSerialDriverKind,
+  controlInterface: number,
+  baudRate: number
+): Promise<void> {
+  if (driver === 'cp210x') {
+    await device.controlTransferOut({
+      requestType: 'vendor',
+      recipient: 'interface',
+      request: 0x00, // IFC_ENABLE
+      value: 0x0001,
+      index: controlInterface,
+    });
+    await device.controlTransferOut({
+      requestType: 'vendor',
+      recipient: 'interface',
+      request: 0x03, // SET_LINE_CTL: 8N1
+      value: 0x0800,
+      index: controlInterface,
+    });
+    await applyBaudRateRaw(device, driver, controlInterface, baudRate);
+    await applySignalsRaw(device, driver, controlInterface, false, false).catch(() => undefined);
+    return;
+  }
+
+  if (driver === 'ch34x') {
+    await device.controlTransferOut({
+      requestType: 'vendor',
+      recipient: 'device',
+      request: 0xa1,
+      value: 0,
+      index: 0,
+    });
     await device.controlTransferOut({
       requestType: 'vendor',
       recipient: 'device',
@@ -301,13 +404,8 @@ async function configureSerialChip(
       value: 0x2518,
       index: 0x00c3, // 8N1
     });
-    await device.controlTransferOut({
-      requestType: 'vendor',
-      recipient: 'device',
-      request: 0xa4,
-      value: 0x00ff, // Deassert DTR/RTS so ESP32 does not stay in reset
-      index: 0,
-    }).catch(() => undefined);
+    await applyBaudRateRaw(device, driver, controlInterface, baudRate);
+    await applySignalsRaw(device, driver, controlInterface, false, false).catch(() => undefined);
     return;
   }
 
@@ -315,81 +413,24 @@ async function configureSerialChip(
     await device.controlTransferOut({
       requestType: 'vendor',
       recipient: 'device',
-      request: 0x00, // RESET
+      request: 0x00,
       value: 0,
       index: controlInterface + 1,
     });
     await device.controlTransferOut({
       requestType: 'vendor',
       recipient: 'device',
-      request: 0x04, // SET_DATA: 8N1
+      request: 0x04,
       value: 0x0008,
       index: controlInterface + 1,
     });
-    const { value, index } = encodeFtdiBaud(baudRate);
-    await device.controlTransferOut({
-      requestType: 'vendor',
-      recipient: 'device',
-      request: 0x03, // SET_BAUD_RATE
-      value,
-      index: index | (controlInterface + 1),
-    });
-    await device.controlTransferOut({
-      requestType: 'vendor',
-      recipient: 'device',
-      request: 0x01, // MODEM_CTRL: deassert DTR/RTS
-      value: 0x0300,
-      index: controlInterface + 1,
-    }).catch(() => undefined);
+    await applyBaudRateRaw(device, driver, controlInterface, baudRate);
+    await applySignalsRaw(device, driver, controlInterface, false, false).catch(() => undefined);
     return;
   }
 
-  if (driver === 'pl2303') {
-    try {
-      const lineCoding = new Uint8Array(7);
-      new DataView(lineCoding.buffer).setUint32(0, baudRate, true);
-      lineCoding[4] = 0;
-      lineCoding[5] = 0;
-      lineCoding[6] = 8;
-      await device.controlTransferOut(
-        {
-          requestType: 'class',
-          recipient: 'interface',
-          request: 0x20,
-          value: 0,
-          index: controlInterface,
-        },
-        lineCoding
-      );
-    } catch {
-      // Some PL2303 clones ignore standard CDC line coding
-    }
-    return;
-  }
-
-  // USB CDC-ACM
-  const lineCoding = new Uint8Array(7);
-  new DataView(lineCoding.buffer).setUint32(0, baudRate, true);
-  lineCoding[4] = 0; // 1 stop bit
-  lineCoding[5] = 0; // no parity
-  lineCoding[6] = 8; // 8 data bits
-  await device.controlTransferOut(
-    {
-      requestType: 'class',
-      recipient: 'interface',
-      request: 0x20, // SET_LINE_CODING
-      value: 0,
-      index: controlInterface,
-    },
-    lineCoding
-  );
-  await device.controlTransferOut({
-    requestType: 'class',
-    recipient: 'interface',
-    request: 0x22, // SET_CONTROL_LINE_STATE (DTR=1, RTS=0)
-    value: 0x0001,
-    index: controlInterface,
-  }).catch(() => undefined);
+  await applyBaudRateRaw(device, driver, controlInterface, baudRate);
+  await applySignalsRaw(device, driver, controlInterface, true, false).catch(() => undefined);
 }
 
 export async function requestWebUsbSerialPort(
@@ -408,14 +449,150 @@ export async function requestWebUsbSerialPort(
   const pidHex = device.productId.toString(16).padStart(4, '0').toUpperCase();
   const deviceName = device.productName || `${chipLabel} (${vidHex}:${pidHex})`;
 
-  let closed = true;
+  let isOpen = false;
+  let closing = false;
   let claimedControl = -1;
   let claimedData = -1;
+  let controlInterface = -1;
   let outEndpoint = -1;
   let inEndpoint = -1;
   let inPacketSize = 64;
+  let currentDtr = false;
+  let currentRts = false;
+  let ctrlChain: Promise<unknown> = Promise.resolve();
+  let rxQueue: Uint8Array[] = [];
+  let rxNotify: (() => void) | null = null;
+  let rxError: unknown = null;
   let readableStream: ReadableStream<Uint8Array> | null = null;
   let writableStream: WritableStream<Uint8Array> | null = null;
+
+  const enqueueControl = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = ctrlChain.then(fn, fn);
+    ctrlChain = next.catch(() => undefined);
+    return next;
+  };
+
+  const wakeReader = () => {
+    if (rxNotify) {
+      const fn = rxNotify;
+      rxNotify = null;
+      fn();
+    }
+  };
+
+  // Persistent readable factory: reader.cancel() returns a fresh stream without dropping USB!
+  // This matches how esptool-js Transport.flushInput() & baud-rate changes expect ports to work.
+  const makeReadableStream = (): ReadableStream<Uint8Array> => {
+    let cancelled = false;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        while (isOpen && !closing && !cancelled) {
+          if (rxQueue.length > 0) {
+            const next = rxQueue.shift();
+            if (next) controller.enqueue(next);
+            return;
+          }
+          if (rxError) {
+            controller.error(rxError);
+            return;
+          }
+          await new Promise<void>((resolve) => {
+            rxNotify = resolve;
+          });
+        }
+        if (!cancelled) {
+          try {
+            controller.close();
+          } catch {
+            // ignore already closed
+          }
+        }
+      },
+      cancel() {
+        cancelled = true;
+        wakeReader();
+        if (isOpen && !closing) {
+          readableStream = makeReadableStream();
+        }
+      },
+    });
+  };
+
+  const makeWritableStream = (): WritableStream<Uint8Array> =>
+    new WritableStream<Uint8Array>({
+      async write(chunk) {
+        if (!isOpen || closing) {
+          throw new Error('USB serial port is closed.');
+        }
+        const copy = new Uint8Array(chunk.byteLength);
+        copy.set(chunk);
+        const maxChunk = 512;
+        for (let off = 0; off < copy.byteLength; off += maxChunk) {
+          const slice = copy.subarray(off, Math.min(off + maxChunk, copy.byteLength));
+          const res = await device.transferOut(outEndpoint, slice);
+          if (res.status === 'stall' && device.clearHalt) {
+            await device.clearHalt('out', outEndpoint).catch(() => undefined);
+            await device.transferOut(outEndpoint, slice);
+          }
+        }
+      },
+      abort() {
+        if (isOpen && !closing) {
+          writableStream = makeWritableStream();
+        }
+      },
+    });
+
+  const startReadPump = () => {
+    void (async () => {
+      let consecutiveErrors = 0;
+      while (isOpen && !closing) {
+        try {
+          const result = await device.transferIn(inEndpoint, inPacketSize);
+          consecutiveErrors = 0;
+          if (!isOpen || closing) break;
+          if (result.status === 'stall') {
+            if (device.clearHalt) {
+              await device.clearHalt('in', inEndpoint).catch(() => undefined);
+            }
+            continue;
+          }
+          if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
+            const raw = new Uint8Array(
+              result.data.buffer,
+              result.data.byteOffset,
+              result.data.byteLength
+            );
+            let cleaned: Uint8Array | null = null;
+            if (driver === 'ftdi') {
+              if (raw.byteLength > 2) {
+                cleaned = raw.slice(2);
+              }
+            } else {
+              cleaned = raw.slice();
+            }
+            if (cleaned && cleaned.byteLength > 0) {
+              if (rxQueue.length > 512) rxQueue.shift();
+              rxQueue.push(cleaned);
+              wakeReader();
+            }
+          }
+        } catch (err) {
+          if (!isOpen || closing) break;
+          consecutiveErrors += 1;
+          if (consecutiveErrors < 4 && device.opened !== false) {
+            await new Promise((r) => setTimeout(r, 20));
+            continue;
+          }
+          rxError = err;
+          isOpen = false;
+          wakeReader();
+          break;
+        }
+      }
+      wakeReader();
+    })();
+  };
 
   return {
     chipLabel,
@@ -424,13 +601,35 @@ export async function requestWebUsbSerialPort(
     productId: device.productId,
     driver,
     get readable() {
-      return readableStream;
+      return isOpen ? readableStream : null;
     },
     get writable() {
-      return writableStream;
+      return isOpen ? writableStream : null;
+    },
+    getInfo() {
+      return {
+        usbVendorId: device.vendorId,
+        usbProductId: device.productId,
+      };
+    },
+    async setBaudRate(baudRate: number) {
+      if (!isOpen || controlInterface === -1) return;
+      await enqueueControl(() => applyBaudRateRaw(device, driver, controlInterface, baudRate));
+    },
+    async setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }) {
+      if (!isOpen || controlInterface === -1) return;
+      const nextDtr = signals.dataTerminalReady !== undefined ? Boolean(signals.dataTerminalReady) : currentDtr;
+      const nextRts = signals.requestToSend !== undefined ? Boolean(signals.requestToSend) : currentRts;
+      currentDtr = nextDtr;
+      currentRts = nextRts;
+      await enqueueControl(() =>
+        applySignalsRaw(device, driver, controlInterface, nextDtr, nextRts)
+      );
     },
     async open({ baudRate }: { baudRate: number }) {
-      closed = false;
+      closing = false;
+      rxQueue = [];
+      rxError = null;
       if (!device.opened) {
         await device.open();
       }
@@ -453,92 +652,26 @@ export async function requestWebUsbSerialPort(
         );
       }
 
+      controlInterface = endpoints.controlInterface;
       inEndpoint = endpoints.inEndpoint;
       outEndpoint = endpoints.outEndpoint;
       inPacketSize = endpoints.inPacketSize;
-      await configureSerialChip(device, driver, endpoints.controlInterface, baudRate);
+      isOpen = true;
+      currentDtr = driver === 'cdc';
+      currentRts = false;
 
-      // Create streams ONLY after interfaces are claimed and endpoint numbers are set,
-      // because ReadableStream.start() runs immediately upon construction.
-      readableStream = new ReadableStream<Uint8Array>({
-        async start(controller) {
-          let consecutiveErrors = 0;
-          while (!closed) {
-            try {
-              const result = await device.transferIn(inEndpoint, inPacketSize);
-              consecutiveErrors = 0;
-              if (closed) break;
-              if (result.status === 'stall') {
-                if (device.clearHalt) {
-                  await device.clearHalt('in', inEndpoint).catch(() => undefined);
-                }
-                continue;
-              }
-              if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
-                const raw = new Uint8Array(
-                  result.data.buffer,
-                  result.data.byteOffset,
-                  result.data.byteLength
-                );
-                if (driver === 'ftdi') {
-                  // FTDI prepends 2 modem/line status bytes to every bulk IN packet
-                  if (raw.byteLength > 2) {
-                    controller.enqueue(raw.slice(2));
-                  }
-                } else {
-                  controller.enqueue(raw.slice());
-                }
-              }
-            } catch (err) {
-              if (closed) break;
-              consecutiveErrors += 1;
-              if (consecutiveErrors < 3 && device.opened !== false) {
-                await new Promise((r) => setTimeout(r, 25));
-                continue;
-              }
-              closed = true;
-              try {
-                controller.error(err);
-              } catch {
-                try {
-                  controller.close();
-                } catch {
-                  // ignore
-                }
-              }
-              break;
-            }
-          }
-          if (closed) {
-            try {
-              controller.close();
-            } catch {
-              // ignore already closed/errored stream
-            }
-          }
-        },
-        cancel() {
-          closed = true;
-        },
-      });
+      await enqueueControl(() => configureSerialChip(device, driver, controlInterface, baudRate));
 
-      writableStream = new WritableStream<Uint8Array>({
-        async write(chunk) {
-          if (closed) return;
-          const copy = new Uint8Array(chunk.byteLength);
-          copy.set(chunk);
-          const res = await device.transferOut(outEndpoint, copy);
-          if (res.status === 'stall' && device.clearHalt) {
-            await device.clearHalt('out', outEndpoint).catch(() => undefined);
-            await device.transferOut(outEndpoint, copy);
-          }
-        },
-      });
+      readableStream = makeReadableStream();
+      writableStream = makeWritableStream();
+      startReadPump();
     },
     async close() {
-      closed = true;
+      closing = true;
+      isOpen = false;
       readableStream = null;
       writableStream = null;
+      wakeReader();
       try {
         if (claimedData !== -1) {
           await device.releaseInterface(claimedData);

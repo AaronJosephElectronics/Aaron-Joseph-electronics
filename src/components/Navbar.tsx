@@ -20,6 +20,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
     { href: '#part-finders', label: 'Part Finders' },
     { href: '#codes', label: 'Codes' },
     { href: '#compilers', label: 'Compilers' },
+    { href: '#uploader', label: 'Uploader' },
     { href: '#apps', label: 'Apps' },
     { href: '#projects', label: 'Projects' },
     { href: '#news', label: 'News' },
@@ -51,7 +52,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
           </span>
         </a>
 
-        <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-3 xl:gap-5">
+        <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-2.5 xl:gap-4">
           {navItems.map((item) => (
             <a
               key={item.href}

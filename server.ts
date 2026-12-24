@@ -644,13 +644,14 @@ async function startServer() {
       appType: 'spa',
     });
 
-    app.get(['/st-joseph-esp', '/st-joseph-led'], async (req, res, next) => {
+    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/'], async (req, res, next) => {
       try {
-        const override = STANDALONE_HTML_OVERRIDES[req.path];
+        const cleanPath = req.path.replace(/\/+$/, '');
+        const override = STANDALONE_HTML_OVERRIDES[cleanPath];
         if (!override) return next();
         const rawHtml = await fs.promises.readFile(path.resolve(__dirname, 'index.html'), 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
-        res.status(200).set({ 'Content-Type': 'text/html' }).end(applyStandaloneManifestHtml(transformed, override, req.path));
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(applyStandaloneManifestHtml(transformed, override, cleanPath));
       } catch (err) {
         next(err);
       }
@@ -662,15 +663,16 @@ async function startServer() {
     const distIndexPath = path.join(distPath, 'index.html');
     app.use(express.static(distPath));
 
-    app.get(['/st-joseph-esp', '/st-joseph-led'], (req, res) => {
-      const override = STANDALONE_HTML_OVERRIDES[req.path];
+    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/'], (req, res) => {
+      const cleanPath = req.path.replace(/\/+$/, '');
+      const override = STANDALONE_HTML_OVERRIDES[cleanPath];
       if (!override) {
         res.sendFile(distIndexPath);
         return;
       }
       try {
         const rawHtml = fs.readFileSync(distIndexPath, 'utf-8');
-        res.status(200).set({ 'Content-Type': 'text/html' }).send(applyStandaloneManifestHtml(rawHtml, override, req.path));
+        res.status(200).set({ 'Content-Type': 'text/html' }).send(applyStandaloneManifestHtml(rawHtml, override, cleanPath));
       } catch {
         res.sendFile(distIndexPath);
       }

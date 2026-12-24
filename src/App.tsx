@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { AppView, Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
 import { WeatherStationSpotlight } from './components/WeatherStationSpotlight';
@@ -9,6 +9,7 @@ import { ElectronicsLabSection } from './components/ElectronicsLabSection';
 import { PartFinderSection } from './components/PartFinderSection';
 import { ExampleCodesSection } from './components/ExampleCodesSection';
 import { CompilersSection } from './components/CompilersSection';
+import { UploadCodeSection } from './components/UploadCodeSection';
 import { StandaloneAppsSection } from './components/StandaloneAppsSection';
 import { StandaloneAppIcon, StandaloneAppInstallButton } from './components/StandaloneAppInstall';
 import { ProjectsSection } from './components/ProjectsSection';
@@ -48,6 +49,31 @@ export default function App() {
     return () => {
       window.removeEventListener('hashchange', onLocationChange);
       window.removeEventListener('popstate', onLocationChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !navigator.onLine ||
+      !('serviceWorker' in navigator)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void navigator.serviceWorker.ready
+      .then(async () => {
+        if (cancelled || !navigator.onLine) return;
+        await Promise.allSettled([
+          fetch('/st-joseph-esp', { credentials: 'same-origin' }),
+          fetch('/st-joseph-led', { credentials: 'same-origin' }),
+        ]);
+      })
+      .catch(() => {
+        // Ignore offline/SW pre-warm errors
+      });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -149,11 +175,38 @@ export default function App() {
     }
   }, []);
 
+  const isIndependentApp = view === 'st-joseph-esp' || view === 'st-joseph-led';
+  const ajeWebsiteUrl = 'https://aaron-joseph-electronics.onrender.com/';
+
   return (
     <div id="top" className="min-h-screen flex flex-col bg-white text-[#1F2328]">
-      <Navbar activeView={view} onNavigate={navigate} />
+      {!isIndependentApp && <Navbar activeView={view} onNavigate={navigate} />}
 
-      {view !== 'home' && (
+      {isIndependentApp && (
+        <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200">
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sm sm:text-base font-bold text-[#1F2328] truncate">
+                {view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}
+              </span>
+              <span className="hidden sm:inline text-xs font-medium text-slate-500 whitespace-nowrap">
+                · Independent App
+              </span>
+            </div>
+            <a
+              href={ajeWebsiteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#075985] hover:text-[#0C4A6E] transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>Aaron Joseph Electronics Website</span>
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </a>
+          </div>
+        </header>
+      )}
+
+      {view !== 'home' && !isIndependentApp && (
         <div className="bg-[#F4F5F6] border-b border-slate-200">
           <div className="max-w-[1200px] mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-3">
             <button
@@ -165,15 +218,11 @@ export default function App() {
               <span>Back to Aaron Joseph Electronics</span>
             </button>
             <span className="text-xs font-medium text-slate-600">
-              {view === 'st-joseph-esp'
-                ? 'Original Standalone App · St. Joseph ESP · Aaron Joseph Electronics'
-                : view === 'port-city-2'
-                  ? 'Dedicated Game Page · Port City 2'
-                  : view === 'st-joseph-led'
-                  ? 'Standalone App · St. Joseph LED · Aaron Joseph Electronics'
-                  : view === 'weather-station'
-                    ? 'Hardware Project · Weather Station'
-                    : 'Separate Demo · St. Joseph Coding App Demo'}
+              {view === 'port-city-2'
+                ? 'Dedicated Game Page · Port City 2'
+                : view === 'weather-station'
+                  ? 'Hardware Project · Weather Station'
+                  : 'Separate Demo · St. Joseph Coding App Demo'}
             </span>
           </div>
         </div>
@@ -189,6 +238,7 @@ export default function App() {
             <PartFinderSection />
             <ExampleCodesSection />
             <CompilersSection />
+            <UploadCodeSection />
             <StandaloneAppsSection onNavigate={navigate} />
             <ProjectsSection onNavigate={navigate} />
             <NewsSection onOpenWeatherStation={() => navigate('weather-station')} />
@@ -229,7 +279,26 @@ export default function App() {
         {view === 'weather-station' && <WeatherStationPage />}
       </main>
 
-      <Footer onNavigate={navigate} />
+      {isIndependentApp ? (
+        <footer className="bg-white border-t border-slate-200 py-6">
+          <div className="max-w-[1200px] mx-auto px-6 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <span className="font-semibold text-[#1F2328]">
+              {view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}
+            </span>
+            <a
+              href={ajeWebsiteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 font-semibold text-[#075985] hover:text-[#0C4A6E] transition-colors"
+            >
+              <span>aaron-joseph-electronics.onrender.com</span>
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </a>
+          </div>
+        </footer>
+      ) : (
+        <Footer onNavigate={navigate} />
+      )}
       <InstallStatusBanner
         appName={
           view === 'st-joseph-esp'

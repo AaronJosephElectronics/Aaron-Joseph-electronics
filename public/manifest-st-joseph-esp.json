@@ -6,6 +6,8 @@
   "theme_color": "#FFFFFF",
   "background_color": "#FFFFFF",
   "display": "standalone",
+  "orientation": "any",
+  "categories": ["utilities", "electronics"],
   "start_url": "/st-joseph-esp",
   "scope": "/st-joseph-esp",
   "icons": [
