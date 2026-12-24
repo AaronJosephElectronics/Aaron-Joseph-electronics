@@ -40,7 +40,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
           <div className="flex items-center gap-3">
             <AjeLogo className="w-9 h-6 text-[#075985]" strokeWidth={11} />
             <div>
-              <p className="font-serif text-sm font-bold text-[#1F2328]">Aaron Joseph Electronics</p>
+              <p className="text-sm font-bold text-[#1F2328]">Aaron Joseph Electronics</p>
               <p className="text-xs text-slate-500">
                 Electronics guides, calculators, serial hubs, example code &amp; projects
               </p>
