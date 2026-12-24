@@ -556,7 +556,15 @@ async function startServer() {
 
   const STANDALONE_HTML_OVERRIDES: Record<
     string,
-    { manifest: string; appleIcon: string; icon: string; socialImage: string; title: string; appTitle: string }
+    {
+      manifest: string;
+      appleIcon: string;
+      icon: string;
+      socialImage: string;
+      title: string;
+      description: string;
+      appTitle: string;
+    }
   > = {
     '/st-joseph-esp': {
       manifest: '/manifest-st-joseph-esp.json',
@@ -564,6 +572,8 @@ async function startServer() {
       icon: '/st-joseph-esp-192.png',
       socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-esp-512.png',
       title: 'St. Joseph ESP — Aaron Joseph Electronics',
+      description:
+        'St. Joseph ESP by Aaron Joseph Electronics: dual NodeMCU-32S bench supply console, 1.8-inch ST7735 TFT simulator, and wiring guide.',
       appTitle: 'St. Joseph ESP',
     },
     '/st-joseph-led': {
@@ -572,18 +582,32 @@ async function startServer() {
       icon: '/st-joseph-led-192.png',
       socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-led-512.png',
       title: 'St. Joseph LED — Aaron Joseph Electronics',
+      description:
+        'St. Joseph LED by Aaron Joseph Electronics: ESP32 LED strip controller with wiring tests, 5V power checks, OTA upload, BLE control, and pattern maker.',
       appTitle: 'St. Joseph LED',
     },
   };
 
   function applyStandaloneManifestHtml(
     html: string,
-    override: { manifest: string; appleIcon: string; icon: string; socialImage: string; title: string; appTitle: string },
+    override: {
+      manifest: string;
+      appleIcon: string;
+      icon: string;
+      socialImage: string;
+      title: string;
+      description: string;
+      appTitle: string;
+    },
     routePath: string
   ): string {
     const fullUrl = `https://aaron-joseph-electronics.onrender.com${routePath}`;
     let out = html
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${override.title}</title>`)
+      .replace(
+        /(<meta\s+name="description"\s+content=")[^"]*(")/i,
+        `$1${override.description}$2`
+      )
       .replace(
         /(<link\s+rel="canonical"\s+href=")[^"]*(")/i,
         `$1${fullUrl}$2`
@@ -597,12 +621,20 @@ async function startServer() {
         `$1${override.title}$2`
       )
       .replace(
+        /(<meta\s+property="og:description"\s+content=")[^"]*(")/i,
+        `$1${override.description}$2`
+      )
+      .replace(
         /(<meta\s+property="og:image"\s+content=")[^"]*(")/i,
         `$1${override.socialImage}$2`
       )
       .replace(
         /(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i,
         `$1${override.title}$2`
+      )
+      .replace(
+        /(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i,
+        `$1${override.description}$2`
       )
       .replace(
         /(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i,
@@ -645,6 +677,22 @@ async function startServer() {
       ? path.resolve(__dirname, 'dist', fileName)
       : path.resolve(__dirname, 'public', fileName);
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.sendFile(filePath);
+  });
+
+  app.get('/robots.txt', (_req, res) => {
+    const filePath = isProduction
+      ? path.resolve(__dirname, 'dist', 'robots.txt')
+      : path.resolve(__dirname, 'public', 'robots.txt');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.sendFile(filePath);
+  });
+
+  app.get('/sitemap.xml', (_req, res) => {
+    const filePath = isProduction
+      ? path.resolve(__dirname, 'dist', 'sitemap.xml')
+      : path.resolve(__dirname, 'public', 'sitemap.xml');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.sendFile(filePath);
   });
 

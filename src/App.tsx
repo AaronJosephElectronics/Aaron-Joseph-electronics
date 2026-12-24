@@ -99,7 +99,7 @@ export default function App() {
               manifest: '/manifest.webmanifest',
               appleIcon: '/apple-touch-icon.png',
               icon: '/pwa-192x192.png',
-              title: 'Aaron Joseph Electronics — Tools, Serial Hubs & St. Joseph ESP',
+              title: 'Aaron Joseph Electronics — Tools, Serial Hubs & Apps',
               appTitle: 'Aaron Joseph Electronics',
             };
 
