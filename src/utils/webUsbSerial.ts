@@ -73,28 +73,19 @@ interface UsbNavigatorLike {
   }) => Promise<UsbDeviceLike>;
 }
 
-export type UsbSerialDriverKind = 'cp210x' | 'ch34x' | 'ftdi' | 'cdc';
+export type UsbSerialDriverKind = 'cp210x' | 'ch34x' | 'ftdi' | 'pl2303' | 'cdc';
 
 export interface WebUsbSerialPort {
   chipLabel: string;
   deviceName: string;
+  vendorId: number;
+  productId: number;
   driver: UsbSerialDriverKind;
   open: (options: { baudRate: number }) => Promise<void>;
   close: () => Promise<void>;
   readable: ReadableStream<Uint8Array>;
   writable: WritableStream<Uint8Array>;
 }
-
-const KNOWN_USB_SERIAL_FILTERS: Array<{ vendorId?: number; classCode?: number }> = [
-  { vendorId: 0x10c4 }, // Silicon Labs CP210x
-  { vendorId: 0x1a86 }, // WCH CH340 / CH341 / CH9102
-  { vendorId: 0x0403 }, // FTDI
-  { vendorId: 0x2341 }, // Arduino
-  { vendorId: 0x2a03 }, // Arduino.org
-  { vendorId: 0x303a }, // Espressif native USB
-  { vendorId: 0x2e8a }, // Raspberry Pi Pico
-  { classCode: 0x02 }, // Generic USB CDC-ACM
-];
 
 export function isWebUsbSupported(): boolean {
   return typeof navigator !== 'undefined' && 'usb' in navigator;
@@ -104,6 +95,7 @@ function detectDriver(device: UsbDeviceLike): UsbSerialDriverKind {
   if (device.vendorId === 0x10c4) return 'cp210x';
   if (device.vendorId === 0x1a86) return 'ch34x';
   if (device.vendorId === 0x0403) return 'ftdi';
+  if (device.vendorId === 0x067b) return 'pl2303';
   return 'cdc';
 }
 
@@ -112,9 +104,11 @@ function driverLabel(driver: UsbSerialDriverKind): string {
     case 'cp210x':
       return 'CP210x';
     case 'ch34x':
-      return 'CH340/CH341';
+      return 'CH340/CH341/CH9102';
     case 'ftdi':
       return 'FTDI';
+    case 'pl2303':
+      return 'PL2303';
     case 'cdc':
       return 'CDC-ACM';
   }
@@ -312,6 +306,30 @@ async function configureSerialChip(
     return;
   }
 
+  if (driver === 'pl2303') {
+    // Basic Prolific PL2303 line coding (best-effort)
+    try {
+      const lineCoding = new Uint8Array(7);
+      new DataView(lineCoding.buffer).setUint32(0, baudRate, true);
+      lineCoding[4] = 0;
+      lineCoding[5] = 0;
+      lineCoding[6] = 8;
+      await device.controlTransferOut(
+        {
+          requestType: 'class',
+          recipient: 'interface',
+          request: 0x20,
+          value: 0,
+          index: controlInterface,
+        },
+        lineCoding
+      );
+    } catch {
+      // Some PL2303 clones ignore standard CDC line coding
+    }
+    return;
+  }
+
   // USB CDC-ACM
   const lineCoding = new Uint8Array(7);
   new DataView(lineCoding.buffer).setUint32(0, baudRate, true);
@@ -343,10 +361,14 @@ export async function requestWebUsbSerialPort(): Promise<WebUsbSerialPort> {
   }
 
   const usb = (navigator as Navigator & { usb: UsbNavigatorLike }).usb;
-  const device = await usb.requestDevice({ filters: KNOWN_USB_SERIAL_FILTERS });
+  // Pass empty filters so Chrome Android displays ALL connected OTG USB devices
+  // instead of hiding valid ESP32 boards with "No compatible devices found".
+  const device = await usb.requestDevice({ filters: [] });
   const driver = detectDriver(device);
   const chipLabel = driverLabel(driver);
-  const deviceName = device.productName || `${chipLabel} USB Serial`;
+  const vidHex = device.vendorId.toString(16).padStart(4, '0').toUpperCase();
+  const pidHex = device.productId.toString(16).padStart(4, '0').toUpperCase();
+  const deviceName = device.productName || `${chipLabel} (${vidHex}:${pidHex})`;
 
   let closed = false;
   let claimedControl = -1;
@@ -406,6 +428,8 @@ export async function requestWebUsbSerialPort(): Promise<WebUsbSerialPort> {
   return {
     chipLabel,
     deviceName,
+    vendorId: device.vendorId,
+    productId: device.productId,
     driver,
     readable,
     writable,
