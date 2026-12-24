@@ -26,6 +26,7 @@ interface UsbAlternateInterfaceLike {
 
 interface UsbInterfaceLike {
   interfaceNumber: number;
+  alternate?: UsbAlternateInterfaceLike | null;
   alternates: UsbAlternateInterfaceLike[];
 }
 
@@ -65,13 +66,38 @@ interface UsbDeviceLike {
   ) => Promise<{ status: string }>;
   transferIn: (endpointNumber: number, length: number) => Promise<UsbInTransferResult>;
   transferOut: (endpointNumber: number, data: BufferSource) => Promise<{ status: string }>;
+  clearHalt?: (direction: 'in' | 'out', endpointNumber: number) => Promise<void>;
+}
+
+interface UsbDeviceFilter {
+  vendorId?: number;
+  productId?: number;
+  classCode?: number;
 }
 
 interface UsbNavigatorLike {
+  getDevices?: () => Promise<UsbDeviceLike[]>;
   requestDevice: (options: {
-    filters: Array<{ vendorId?: number; classCode?: number }>;
+    filters: UsbDeviceFilter[];
   }) => Promise<UsbDeviceLike>;
 }
+
+export const KNOWN_USB_SERIAL_FILTERS: UsbDeviceFilter[] = [
+  { vendorId: 0x10c4 }, // Silicon Labs CP2102 / CP2104 / CP2108
+  { vendorId: 0x1a86 }, // WCH CH340 / CH341 / CH9102 / CH343
+  { vendorId: 0x0403 }, // FTDI FT232 / FT231X / FT2232
+  { vendorId: 0x067b }, // Prolific PL2303
+  { vendorId: 0x303a }, // Espressif native USB (ESP32-S2/S3/C3/C6/H2)
+  { vendorId: 0x2341 }, // Arduino
+  { vendorId: 0x2a03 }, // Arduino.org
+  { vendorId: 0x2e8a }, // Raspberry Pi Pico / RP2040
+  { vendorId: 0x239a }, // Adafruit
+  { vendorId: 0x1b4f }, // SparkFun
+  { classCode: 0x02 }, // USB CDC-ACM
+  { classCode: 0x0a }, // USB CDC Data
+  { classCode: 0xff }, // Vendor-specific USB-UART bridges
+  { classCode: 0xef }, // Composite IAD (ESP32-S3 / C3 USB-JTAG/Serial)
+];
 
 export type UsbSerialDriverKind = 'cp210x' | 'ch34x' | 'ftdi' | 'pl2303' | 'cdc';
 
@@ -131,7 +157,7 @@ function findEndpoints(
 
   // Prefer CDC data interface (class 0x0A) for CDC-ACM devices
   for (const iface of config.interfaces) {
-    const alt = iface.alternates[0];
+    const alt = iface.alternate ?? iface.alternates[0];
     if (!alt) continue;
     if (alt.interfaceClass === 0x02 && controlInterface === -1) {
       controlInterface = iface.interfaceNumber;
@@ -206,16 +232,27 @@ async function configureSerialChip(
     });
     const baudBuf = new Uint8Array(4);
     new DataView(baudBuf.buffer).setUint32(0, baudRate, true);
-    await device.controlTransferOut(
-      {
+    try {
+      await device.controlTransferOut(
+        {
+          requestType: 'vendor',
+          recipient: 'interface',
+          request: 0x1e, // SET_BAUDRATE
+          value: 0,
+          index: controlInterface,
+        },
+        baudBuf
+      );
+    } catch {
+      const div = Math.max(1, Math.round(3686400 / baudRate));
+      await device.controlTransferOut({
         requestType: 'vendor',
         recipient: 'interface',
-        request: 0x1e, // SET_BAUDRATE
-        value: 0,
+        request: 0x01, // Legacy CP2101/CP2102 SET_BAUDDIV
+        value: div,
         index: controlInterface,
-      },
-      baudBuf
-    );
+      });
+    }
     await device.controlTransferOut({
       requestType: 'vendor',
       recipient: 'interface',
@@ -355,15 +392,16 @@ async function configureSerialChip(
   });
 }
 
-export async function requestWebUsbSerialPort(): Promise<WebUsbSerialPort> {
+export async function requestWebUsbSerialPort(
+  filterMode: 'serial-chips' | 'all' = 'serial-chips'
+): Promise<WebUsbSerialPort> {
   if (!isWebUsbSupported()) {
     throw new Error('WebUSB is not supported in this browser.');
   }
 
   const usb = (navigator as Navigator & { usb: UsbNavigatorLike }).usb;
-  // Pass empty filters so Chrome Android displays ALL connected OTG USB devices
-  // instead of hiding valid ESP32 boards with "No compatible devices found".
-  const device = await usb.requestDevice({ filters: [] });
+  const filters = filterMode === 'serial-chips' ? KNOWN_USB_SERIAL_FILTERS : [];
+  const device = await usb.requestDevice({ filters });
   const driver = detectDriver(device);
   const chipLabel = driverLabel(driver);
   const vidHex = device.vendorId.toString(16).padStart(4, '0').toUpperCase();
@@ -383,6 +421,12 @@ export async function requestWebUsbSerialPort(): Promise<WebUsbSerialPort> {
         try {
           const result = await device.transferIn(inEndpoint, inPacketSize);
           if (closed) break;
+          if (result.status === 'stall') {
+            if (device.clearHalt) {
+              await device.clearHalt('in', inEndpoint).catch(() => undefined);
+            }
+            continue;
+          }
           if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
             const raw = new Uint8Array(
               result.data.buffer,
@@ -421,7 +465,11 @@ export async function requestWebUsbSerialPort(): Promise<WebUsbSerialPort> {
       if (closed) return;
       const copy = new Uint8Array(chunk.byteLength);
       copy.set(chunk);
-      await device.transferOut(outEndpoint, copy);
+      const res = await device.transferOut(outEndpoint, copy);
+      if (res.status === 'stall' && device.clearHalt) {
+        await device.clearHalt('out', outEndpoint).catch(() => undefined);
+        await device.transferOut(outEndpoint, copy);
+      }
     },
   });
 

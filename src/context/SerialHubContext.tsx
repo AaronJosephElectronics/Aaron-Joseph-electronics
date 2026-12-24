@@ -4,6 +4,7 @@ import { isWebUsbSupported, requestWebUsbSerialPort } from '../utils/webUsbSeria
 
 export type HubTransport = 'usb' | 'ble' | 'wifi';
 export type LineEnding = '\n' | '\r\n' | '';
+export type UsbApiMode = 'webusb' | 'serial';
 
 export interface SerialLogEntry {
   id: number;
@@ -48,11 +49,15 @@ export interface SerialHubContextValue {
 
   // USB
   usbSupported: boolean;
+  webSerialSupported: boolean;
+  webUsbSupported: boolean;
+  usbApiMode: UsbApiMode;
+  setUsbApiMode: (mode: UsbApiMode) => void;
   usbConnected: boolean;
   usbBaud: number;
   setUsbBaud: (baud: number) => void;
   usbStatus: string;
-  connectUsb: () => Promise<void>;
+  connectUsb: (options?: { filterMode?: 'all' | 'serial-chips' }) => Promise<void>;
   disconnectUsb: () => Promise<void>;
 
   // BLE
@@ -102,19 +107,29 @@ function isValidHttpOrWsUrl(raw: string, mode: 'ws' | 'http'): boolean {
 export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeTransport, setActiveTransport] = useState<HubTransport>('usb');
 
+  const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
   const webSerialSupported = typeof navigator !== 'undefined' && 'serial' in navigator;
   const webUsbSupported = isWebUsbSupported();
   const usbSupported = webSerialSupported || webUsbSupported;
   const bleSupported = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
 
+  const defaultUsbApiMode: UsbApiMode = isAndroid
+    ? webUsbSupported
+      ? 'webusb'
+      : 'serial'
+    : webSerialSupported
+      ? 'serial'
+      : 'webusb';
+  const [usbApiMode, setUsbApiMode] = useState<UsbApiMode>(defaultUsbApiMode);
+
   const [usbConnected, setUsbConnected] = useState(false);
   const [usbBaud, setUsbBaud] = useState(115200);
   const [usbStatus, setUsbStatus] = useState(
-    webSerialSupported
-      ? 'Ready to connect over USB (Web Serial)'
-      : webUsbSupported
+    !usbSupported
+      ? 'USB Serial / WebUSB needs Chrome or Edge over HTTPS'
+      : defaultUsbApiMode === 'webusb'
         ? 'Ready for Android OTG via WebUSB (CP210x, CH340, FTDI, CDC)'
-        : 'USB Serial / WebUSB needs Chrome or Edge over HTTPS'
+        : 'Ready to connect over USB (Web Serial)'
   );
 
   const [bleConnected, setBleConnected] = useState(false);
@@ -188,68 +203,95 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, [pushLog]);
 
-  const connectUsb = useCallback(async () => {
-    if (!usbSupported) {
-      setUsbStatus('USB Serial / WebUSB is not supported in this browser.');
-      return;
-    }
-
-    const useWebUsb = !webSerialSupported && webUsbSupported;
-
-    try {
-      let port: SerialPortLike;
-      let label: string;
-
-      if (useWebUsb) {
-        const otgPort = await requestWebUsbSerialPort();
-        await otgPort.open({ baudRate: usbBaud });
-        port = otgPort;
-        label = `OTG WebUSB (${otgPort.deviceName})`;
-      } else {
-        const serialApi = (navigator as Navigator & { serial: { requestPort: () => Promise<SerialPortLike> } }).serial;
-        port = await serialApi.requestPort();
-        await port.open({ baudRate: usbBaud });
-        label = 'USB serial';
+  const connectUsb = useCallback(
+    async (options?: { filterMode?: 'all' | 'serial-chips' }) => {
+      if (!usbSupported) {
+        setUsbStatus('USB Serial / WebUSB is not supported in this browser.');
+        return;
       }
 
-      usbPortRef.current = port;
-      setUsbConnected(true);
-      setActiveTransport('usb');
-      setUsbStatus(`Connected via ${label} at ${usbBaud} baud`);
-      pushLog('sys', 'usb', `${label} opened at ${usbBaud} baud`);
+      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+      if (inIframe) {
+        const msg = 'Open this website directly in a normal Chrome HTTPS tab (USB is blocked inside preview frames).';
+        setUsbStatus(msg);
+        pushLog('sys', 'usb', msg);
+        return;
+      }
 
-      if (port.readable) {
-        const reader = port.readable.getReader();
-        usbReaderRef.current = reader;
-        (async () => {
-          try {
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              if (value) {
-                usbLineBufRef.current += decoderRef.current.decode(value, { stream: true });
-                const parts = usbLineBufRef.current.split('\n');
-                usbLineBufRef.current = parts.pop() || '';
-                for (const line of parts) {
-                  if (line.trim()) pushLog('rx', 'usb', line.trim());
+      const useWebUsb =
+        (usbApiMode === 'webusb' && webUsbSupported) || (!webSerialSupported && webUsbSupported);
+      const filterMode = options?.filterMode ?? 'serial-chips';
+
+      try {
+        let port: SerialPortLike;
+        let label: string;
+
+        if (useWebUsb) {
+          pushLog(
+            'sys',
+            'usb',
+            `Opening WebUSB picker (${filterMode === 'serial-chips' ? 'ESP32/Arduino chip filters' : 'all USB devices'})...`
+          );
+          const otgPort = await requestWebUsbSerialPort(filterMode);
+          await otgPort.open({ baudRate: usbBaud });
+          port = otgPort;
+          label = `OTG WebUSB (${otgPort.deviceName})`;
+        } else {
+          pushLog('sys', 'usb', 'Opening Web Serial picker...');
+          const serialApi = (
+            navigator as Navigator & { serial: { requestPort: () => Promise<SerialPortLike> } }
+          ).serial;
+          port = await serialApi.requestPort();
+          await port.open({ baudRate: usbBaud });
+          label = 'USB serial';
+        }
+
+        usbPortRef.current = port;
+        setUsbConnected(true);
+        setActiveTransport('usb');
+        setUsbStatus(`Connected via ${label} at ${usbBaud} baud`);
+        pushLog('sys', 'usb', `${label} opened at ${usbBaud} baud`);
+
+        if (port.readable) {
+          const reader = port.readable.getReader();
+          usbReaderRef.current = reader;
+          (async () => {
+            try {
+              while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                if (value) {
+                  usbLineBufRef.current += decoderRef.current.decode(value, { stream: true });
+                  const parts = usbLineBufRef.current.split('\n');
+                  usbLineBufRef.current = parts.pop() || '';
+                  for (const line of parts) {
+                    if (line.trim()) pushLog('rx', 'usb', line.trim());
+                  }
                 }
               }
+            } catch {
+              // port closed or unplugged
+            } finally {
+              setUsbConnected(false);
+              setUsbStatus('Disconnected');
+              usbReaderRef.current = null;
             }
-          } catch {
-            // port closed or unplugged
-          } finally {
-            setUsbConnected(false);
-            setUsbStatus('Disconnected');
-            usbReaderRef.current = null;
-          }
-        })();
+          })();
+        }
+      } catch (err) {
+        const errName = err instanceof Error ? err.name : '';
+        const rawMsg = err instanceof Error ? err.message : 'USB connection cancelled';
+        const modeLabel = useWebUsb ? 'WebUSB' : 'Web Serial';
+        const hint =
+          errName === 'NotFoundError'
+            ? `No device selected via ${modeLabel}. On Android, force-stop other Serial Monitor apps, switch to ${useWebUsb ? 'Web Serial' : 'WebUSB OTG'}, or open "ESP32 not showing up?" below.`
+            : `${modeLabel}: ${rawMsg}`;
+        setUsbStatus(hint);
+        pushLog('sys', 'usb', `USB error (${modeLabel}): ${rawMsg}`);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'USB connection cancelled';
-      setUsbStatus(msg);
-      pushLog('sys', 'usb', `USB error: ${msg}`);
-    }
-  }, [pushLog, usbBaud, usbSupported, webSerialSupported, webUsbSupported]);
+    },
+    [pushLog, usbApiMode, usbBaud, usbSupported, webSerialSupported, webUsbSupported]
+  );
 
   // ===================== BLE SERIAL (NORDIC UART) =====================
   const disconnectBle = useCallback(async () => {
@@ -507,6 +549,10 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         activeTransport,
         setActiveTransport,
         usbSupported,
+        webSerialSupported,
+        webUsbSupported,
+        usbApiMode,
+        setUsbApiMode,
         usbConnected,
         usbBaud,
         setUsbBaud,

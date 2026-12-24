@@ -21,6 +21,10 @@ export const SerialHubSection: React.FC = () => {
     activeTransport,
     setActiveTransport,
     usbSupported,
+    webSerialSupported,
+    webUsbSupported,
+    usbApiMode,
+    setUsbApiMode,
     usbConnected,
     usbBaud,
     setUsbBaud,
@@ -186,6 +190,40 @@ export const SerialHubSection: React.FC = () => {
                     </p>
                   </div>
 
+                  {webSerialSupported && webUsbSupported && (
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        USB Connection Mode
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setUsbApiMode('webusb')}
+                          disabled={usbConnected}
+                          className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                            usbApiMode === 'webusb'
+                              ? 'bg-[#1F2328] text-white border-[#1F2328]'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          WebUSB OTG
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUsbApiMode('serial')}
+                          disabled={usbConnected}
+                          className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                            usbApiMode === 'serial'
+                              ? 'bg-[#1F2328] text-white border-[#1F2328]'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          Web Serial
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div>
                     <label htmlFor="usb-baud-select" className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Baud Rate
@@ -209,7 +247,7 @@ export const SerialHubSection: React.FC = () => {
                     {!usbConnected ? (
                       <button
                         type="button"
-                        onClick={() => void connectUsb()}
+                        onClick={() => void connectUsb({ filterMode: 'serial-chips' })}
                         disabled={!usbSupported}
                         className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] disabled:opacity-50 rounded-lg transition-colors"
                       >
@@ -230,6 +268,33 @@ export const SerialHubSection: React.FC = () => {
                   <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5">
                     {usbStatus}
                   </p>
+
+                  {!usbConnected && (
+                    <details className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg">
+                      <summary className="px-3 py-2 font-semibold text-[#1F2328] cursor-pointer select-none">
+                        ESP32 not showing up?
+                      </summary>
+                      <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-200">
+                        <ol className="list-decimal list-inside space-y-1">
+                          <li>Force stop your other Serial Monitor app and tap Clear defaults so Android releases the ESP32.</li>
+                          <li>Unplug and replug the OTG cable, then allow USB access if Android asks.</li>
+                          <li>
+                            Try scanning{' '}
+                            <button
+                              type="button"
+                              onClick={() => void connectUsb({ filterMode: 'all' })}
+                              disabled={!webUsbSupported}
+                              className="text-[#075985] font-semibold underline disabled:opacity-50"
+                            >
+                              all unfiltered USB devices
+                            </button>
+                            {webSerialSupported && webUsbSupported ? ' or switch between WebUSB OTG and Web Serial above.' : '.'}
+                          </li>
+                          <li>If it is still missing, open <code className="bg-white px-1 py-0.5 rounded border border-slate-200">chrome://usb-internals</code> → Devices to check whether Chrome itself sees the board.</li>
+                        </ol>
+                      </div>
+                    </details>
+                  )}
                 </div>
               )}
 
