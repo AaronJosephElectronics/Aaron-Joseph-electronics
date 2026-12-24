@@ -7,6 +7,8 @@ import {
   FilePlus2,
   Home,
   Keyboard,
+  Maximize2,
+  Minimize2,
   Play,
   RotateCcw,
   Send,
@@ -96,12 +98,52 @@ export const ProjectSimulatorSection: React.FC = () => {
   const [stickUi, setStickUi] = useState({ x: 0, y: 0, pressed: false });
   const [activePadKey, setActivePadKey] = useState<string | null>(null);
   const [keyboardArmed, setKeyboardArmed] = useState(false);
+  const [isScreenFullscreen, setIsScreenFullscreen] = useState(false);
 
   const consoleRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stickPadRef = useRef<HTMLDivElement | null>(null);
   const stickPointerIdRef = useRef<number | null>(null);
   const pressedArrowsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsScreenFullscreen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isScreenFullscreen && !document.fullscreenElement) {
+        setIsScreenFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [isScreenFullscreen]);
+
+  const toggleScreenFullscreen = async () => {
+    if (isScreenFullscreen) {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
+      setIsScreenFullscreen(false);
+      return;
+    }
+
+    setKeyboardArmed(true);
+    setIsScreenFullscreen(true);
+    try {
+      if (consoleRef.current?.requestFullscreen) {
+        await consoleRef.current.requestFullscreen();
+      }
+    } catch {
+      // Keep full-viewport fixed overlay active when native Fullscreen API is unavailable
+    }
+  };
 
   const syncHudFromProject = useCallback(() => {
     const s = simStateRef.current;
@@ -560,22 +602,27 @@ export const ProjectSimulatorSection: React.FC = () => {
             data-testid="sim-console-unit"
             onMouseDown={() => setKeyboardArmed(true)}
             onFocus={() => setKeyboardArmed(true)}
-            className={`lg:col-span-6 rounded-2xl bg-[#111318] border p-4 sm:p-6 text-slate-100 shadow-lg focus:outline-none transition-colors ${
-              keyboardArmed ? 'border-amber-500/80 ring-1 ring-amber-500/40' : 'border-slate-800'
-            }`}
+            className={
+              isScreenFullscreen
+                ? 'fixed inset-0 z-50 w-screen h-dvh bg-[#0B0E14] p-2.5 sm:p-4 text-slate-100 flex flex-col gap-2.5 overflow-hidden focus:outline-none'
+                : `lg:col-span-6 rounded-2xl bg-[#111318] border p-3.5 sm:p-4 text-slate-100 shadow-lg focus:outline-none transition-colors ${
+                    keyboardArmed ? 'border-amber-500/80 ring-1 ring-amber-500/40' : 'border-slate-800'
+                  }`
+            }
           >
             {/* Console Top Hardware Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-800">
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-amber-400">
-                  ST. JOSEPH ESP · 160×128 ST7735
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <p className="text-[11px] uppercase tracking-wider text-amber-400 font-semibold whitespace-nowrap">
+                  ST. JOSEPH ESP · 160×128
                 </p>
-                <p className="text-xs text-slate-300 mt-0.5" data-testid="sim-screen-name">
+                <span className="text-slate-600">·</span>
+                <p className="text-xs text-slate-300 truncate" data-testid="sim-screen-name">
                   {currentScreenName}
                 </p>
               </div>
 
-              <div className="flex items-center gap-2.5 text-[11px]">
+              <div className="flex items-center gap-2 text-[11px]">
                 <button
                   type="button"
                   data-testid="sim-keyboard-toggle"
@@ -584,7 +631,7 @@ export const ProjectSimulatorSection: React.FC = () => {
                     e.stopPropagation();
                     setKeyboardArmed((prev) => !prev);
                   }}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-semibold transition-colors ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold transition-colors ${
                     keyboardArmed
                       ? 'bg-amber-500/20 text-amber-300 border-amber-500/60'
                       : 'bg-[#181C24] text-slate-400 border-slate-700 hover:text-slate-200'
@@ -593,224 +640,292 @@ export const ProjectSimulatorSection: React.FC = () => {
                   <Keyboard className="w-3 h-3" aria-hidden="true" />
                   <span>{keyboardArmed ? simT.keysOnBadge : simT.keysOffBadge}</span>
                 </button>
-                <span className="inline-flex items-center gap-1.5 text-slate-300">
+                <span className="hidden sm:inline-flex items-center gap-1 text-slate-300">
                   <span
-                    className={`w-2.5 h-2.5 rounded-full ${
+                    className={`w-2 h-2 rounded-full ${
                       hud.gpio2Led ? 'bg-sky-400 shadow-[0_0_8px_#38bdf8]' : 'bg-slate-600'
                     }`}
                   />
                   GPIO2
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-slate-300">
+                <span className="inline-flex items-center gap-1 text-slate-300">
                   <span
                     data-testid="sim-relay-led"
-                    className={`w-2.5 h-2.5 rounded-full ${
+                    className={`w-2 h-2 rounded-full ${
                       hud.relayActive ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-slate-600'
                     }`}
                   />
-                  RELAY 19
+                  RELAY
                 </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void toggleScreenFullscreen();
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#181C24] hover:bg-slate-800 text-white border border-slate-700 text-[11px] font-semibold transition-colors"
+                >
+                  {isScreenFullscreen ? (
+                    <>
+                      <Minimize2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Exit Full Screen</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Full Screen</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
-            {/* ST7735 160x128 Canvas Display */}
-            <div className="rounded-xl bg-[#07090D] border-2 border-slate-700 p-2 sm:p-3 flex flex-col items-center">
-              <canvas
-                ref={canvasRef}
-                width={TFT_WIDTH}
-                height={TFT_HEIGHT}
-                data-testid="sim-tft-canvas"
-                onClick={handleCanvasMouseClick}
-                className="w-full max-w-[320px] aspect-[5/4] rounded bg-black border border-slate-800 cursor-pointer"
-                style={{ imageRendering: 'pixelated' }}
-              />
-              <div className="w-full max-w-[320px] flex items-center justify-between text-[11px] text-slate-400 pt-2">
-                <span>
-                  V: {hud.benchVoltage.toFixed(1)}V · I: {hud.benchCurrent.toFixed(2)}A
-                </span>
-                <span>{hud.fault ? 'FAULT GPIO36' : 'SPI 27MHz'}</span>
-              </div>
-            </div>
-
-            {/* Quick Navigation / Execution Strip */}
-            {mode === 'project' ? (
-              <div className="mt-4">
-                <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
-                  <span>{simT.quickOpenLabel}</span>
-                  <button
-                    type="button"
-                    onClick={handleResetProject}
-                    className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 font-medium"
-                  >
-                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                    <span>{simT.resetBtn}</span>
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_APPS.map((app) => (
-                    <button
-                      key={app.label}
-                      type="button"
-                      onClick={() => {
-                        if (app.page === -1) {
-                          simStateRef.current.page = -1;
-                        } else if (app.page === 0) {
-                          simStateRef.current.page = 0;
-                        } else {
-                          openEspApp(simStateRef.current, app.page);
-                        }
-                        syncHudFromProject();
-                      }}
-                      className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors ${
-                        hud.page === app.page
-                          ? 'bg-[#D95D16] text-white border-[#D95D16]'
-                          : 'bg-[#181C24] text-slate-300 border-slate-700 hover:border-slate-500'
-                      }`}
-                    >
-                      {app.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="code-run-btn"
-                    onClick={() => compileAndRunSketch(codeSource)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
-                  >
-                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{simT.runCodeBtn}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCodeRunning((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#181C24] border border-slate-700 text-slate-200 hover:border-slate-500 transition-colors"
-                  >
-                    <Square className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{codeRunning ? simT.pauseBtn : simT.resumeBtn}</span>
-                  </button>
-                </div>
-                <span className="text-[11px] text-slate-400">
-                  {compileError ? 'ERR' : codeRunning ? 'LOOP RUNNING' : 'PAUSED'}
-                </span>
-              </div>
-            )}
-
-            {/* ON-PHONE HARDWARE CONTROLS: KY-023 Analog Stick (Left) + 4x4 Keypad (Right) */}
-            <div className="mt-5 pt-4 border-t border-slate-800">
-              <p className="text-[11px] uppercase tracking-wider text-slate-400 mb-3">
-                {simT.phoneControlsTitle}
-              </p>
-
-              <div className="grid grid-cols-12 gap-2.5 sm:gap-4 items-stretch">
-                {/* KY-023 Virtual Thumbstick + SW Click */}
-                <div className="col-span-5 flex flex-col items-center justify-between gap-2.5 bg-[#181C24] border border-slate-800 rounded-xl p-2.5 sm:p-3.5">
-                  <div className="w-full flex items-center justify-between text-[10px] sm:text-[11px] text-slate-400">
-                    <span>KY-023</span>
-                    <span>34/35</span>
-                  </div>
-
-                  {/* Pointer-captured touch-none joystick pad */}
+            {/* Body: In Full Screen splits Screen (left/top) + Controls (right/bottom) edge-to-edge */}
+            <div
+              className={
+                isScreenFullscreen
+                  ? 'flex-1 min-h-0 flex flex-col md:flex-row gap-2.5 items-stretch'
+                  : 'mt-2.5 space-y-2.5'
+              }
+            >
+              {/* ST7735 160x128 Canvas Display (Strictly 5:4 proportional, never stretched) */}
+              <div
+                className={
+                  isScreenFullscreen
+                    ? 'flex-1 min-h-0 rounded-xl bg-[#07090D] border border-slate-800 p-2 flex flex-col'
+                    : 'rounded-xl bg-[#07090D] border border-slate-700 p-2 flex flex-col items-center'
+                }
+              >
+                {isScreenFullscreen ? (
                   <div
-                    ref={stickPadRef}
-                    data-testid="sim-joystick-pad"
-                    onPointerDown={handleStickPointerDown}
-                    onPointerMove={handleStickPointerMove}
-                    onPointerUp={handleStickPointerUp}
-                    onPointerCancel={handleStickPointerUp}
-                    className="relative w-24 h-24 sm:w-32 sm:h-32 rounded-full bg-[#0D1016] border-2 border-slate-700 touch-none select-none flex items-center justify-center cursor-grab active:cursor-grabbing"
-                    aria-label="Virtual KY-023 Thumbstick"
+                    className="flex-1 min-h-0 w-full flex items-center justify-center"
+                    style={{ containerType: 'size' }}
                   >
-                    {/* Crosshair guide */}
-                    <div className="absolute inset-x-3 sm:inset-x-4 top-1/2 h-px bg-slate-800 pointer-events-none" />
-                    <div className="absolute inset-y-3 sm:inset-y-4 left-1/2 w-px bg-slate-800 pointer-events-none" />
-
-                    {/* Movable thumb cap */}
-                    <div
-                      className="w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-slate-600 to-slate-800 border-2 border-amber-500/80 shadow-md pointer-events-none transition-transform duration-75"
+                    <canvas
+                      ref={canvasRef}
+                      width={TFT_WIDTH}
+                      height={TFT_HEIGHT}
+                      data-testid="sim-tft-canvas"
+                      onClick={handleCanvasMouseClick}
+                      className="rounded bg-black border border-slate-800 cursor-pointer select-none"
                       style={{
-                        transform: `translate(${stickUi.x * 28}px, ${stickUi.y * 28}px)`,
+                        imageRendering: 'pixelated',
+                        width: 'min(100cqw, calc(100cqh * 1.25))',
+                        height: 'min(100cqh, calc(100cqw * 0.8))',
                       }}
                     />
                   </div>
+                ) : (
+                  <canvas
+                    ref={canvasRef}
+                    width={TFT_WIDTH}
+                    height={TFT_HEIGHT}
+                    data-testid="sim-tft-canvas"
+                    onClick={handleCanvasMouseClick}
+                    className="w-full max-w-[260px] aspect-[5/4] rounded bg-black border border-slate-800 cursor-pointer"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
+                )}
 
-                  {/* Click / Select button (JOY_SW GPIO27) + Home */}
-                  <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      data-testid="sim-stick-click"
-                      onPointerDown={handleStickClickDown}
-                      onPointerUp={handleStickClickUp}
-                      onPointerCancel={handleStickClickUp}
-                      onMouseLeave={handleStickClickUp}
-                      className={`py-2 px-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border transition-colors touch-manipulation ${
-                        stickUi.pressed
-                          ? 'bg-[#D95D16] text-white border-[#D95D16]'
-                          : 'bg-[#111318] text-slate-200 border-slate-700 hover:border-amber-500'
-                      }`}
-                    >
-                      {simT.stickClickBtn}
-                    </button>
-
-                    <button
-                      type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        triggerKeyDown('D');
-                      }}
-                      onPointerUp={triggerKeyUp}
-                      onPointerLeave={triggerKeyUp}
-                      onPointerCancel={triggerKeyUp}
-                      className="py-2 px-1.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[#111318] text-slate-200 border border-slate-700 hover:border-slate-500 inline-flex items-center justify-center gap-1 touch-manipulation"
-                    >
-                      <Home className="w-3 h-3 shrink-0" aria-hidden="true" />
-                      <span>Home</span>
-                    </button>
-                  </div>
+                <div
+                  className={`flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-1.5 ${
+                    isScreenFullscreen ? 'w-full shrink-0' : 'w-full max-w-[260px]'
+                  }`}
+                >
+                  <span>
+                    V: {hud.benchVoltage.toFixed(1)}V · I: {hud.benchCurrent.toFixed(2)}A
+                  </span>
+                  <span>{hud.fault ? 'FAULT GPIO36' : 'SPI 27MHz'}</span>
                 </div>
+              </div>
 
-                {/* 4x4 Membrane Touch Keypad */}
-                <div className="col-span-7 bg-[#181C24] border border-slate-800 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-400 mb-2">
-                    <span>4×4 KEYPAD</span>
-                    <span className="hidden sm:inline">* PAGE · # OK · 0 STOP</span>
-                    <span className="sm:hidden"># OK · 0 STOP</span>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-1.5 sm:gap-2" data-testid="sim-keypad">
-                    {KEYPAD_ROWS.flat().map((keyChar) => {
-                      const isStop = keyChar === '0';
-                      const isAction = ['A', 'B', 'C', 'D', '*', '#'].includes(keyChar);
-                      const isPressed = activePadKey === keyChar;
-                      return (
+              {/* Right/Bottom Controls Column */}
+              <div
+                className={
+                  isScreenFullscreen
+                    ? 'shrink-0 md:w-[340px] lg:w-[380px] flex flex-col justify-center gap-2'
+                    : 'space-y-2.5'
+                }
+              >
+                {/* Quick Navigation / Execution Strip */}
+                {mode === 'project' ? (
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
+                      <span>{simT.quickOpenLabel}</span>
+                      <button
+                        type="button"
+                        onClick={handleResetProject}
+                        className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 font-medium"
+                      >
+                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                        <span>{simT.resetBtn}</span>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {QUICK_APPS.map((app) => (
                         <button
-                          key={keyChar}
+                          key={app.label}
                           type="button"
-                          data-testid={`keypad-btn-${keyChar === '*' ? 'star' : keyChar === '#' ? 'hash' : keyChar}`}
-                          onPointerDown={(e) => {
-                            e.preventDefault();
-                            triggerKeyDown(keyChar);
+                          onClick={() => {
+                            if (app.page === -1) {
+                              simStateRef.current.page = -1;
+                            } else if (app.page === 0) {
+                              simStateRef.current.page = 0;
+                            } else {
+                              openEspApp(simStateRef.current, app.page);
+                            }
+                            syncHudFromProject();
                           }}
-                          onPointerUp={triggerKeyUp}
-                          onPointerCancel={triggerKeyUp}
-                          onPointerLeave={triggerKeyUp}
-                          className={`min-h-[40px] sm:min-h-[46px] rounded-lg text-xs sm:text-sm font-bold border transition-all touch-manipulation select-none ${
-                            isPressed
-                              ? 'scale-95 bg-amber-500 text-slate-950 border-amber-400'
-                              : isStop
-                                ? 'bg-rose-950/70 text-rose-200 border-rose-800 hover:bg-rose-900'
-                                : isAction
-                                  ? 'bg-[#202633] text-amber-300 border-slate-700 hover:border-amber-500/70'
-                                  : 'bg-[#111318] text-white border-slate-700 hover:border-slate-500'
+                          className={`px-2 py-1 text-[11px] rounded-md border transition-colors ${
+                            hud.page === app.page
+                              ? 'bg-[#D95D16] text-white border-[#D95D16]'
+                              : 'bg-[#181C24] text-slate-300 border-slate-700 hover:border-slate-500'
                           }`}
                         >
-                          {keyChar}
+                          {app.label}
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="code-run-btn"
+                        onClick={() => compileAndRunSketch(codeSource)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{simT.runCodeBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCodeRunning((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#181C24] border border-slate-700 text-slate-200 hover:border-slate-500 transition-colors"
+                      >
+                        <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{codeRunning ? simT.pauseBtn : simT.resumeBtn}</span>
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-slate-400">
+                      {compileError ? 'ERR' : codeRunning ? 'LOOP RUNNING' : 'PAUSED'}
+                    </span>
+                  </div>
+                )}
+
+                {/* ON-PHONE HARDWARE CONTROLS: KY-023 Analog Stick (Left) + 4x4 Keypad (Right) */}
+                <div className="pt-2.5 border-t border-slate-800">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 mb-2">
+                    {simT.phoneControlsTitle}
+                  </p>
+
+                  <div className="grid grid-cols-12 gap-2 sm:gap-3 items-stretch">
+                    {/* KY-023 Virtual Thumbstick + SW Click */}
+                    <div className="col-span-5 flex flex-col items-center justify-between gap-2 bg-[#181C24] border border-slate-800 rounded-xl p-2 sm:p-2.5">
+                      <div className="w-full flex items-center justify-between text-[10px] text-slate-400">
+                        <span>KY-023</span>
+                        <span>34/35</span>
+                      </div>
+
+                      {/* Pointer-captured touch-none joystick pad */}
+                      <div
+                        ref={stickPadRef}
+                        data-testid="sim-joystick-pad"
+                        onPointerDown={handleStickPointerDown}
+                        onPointerMove={handleStickPointerMove}
+                        onPointerUp={handleStickPointerUp}
+                        onPointerCancel={handleStickPointerUp}
+                        className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#0D1016] border-2 border-slate-700 touch-none select-none flex items-center justify-center cursor-grab active:cursor-grabbing"
+                        aria-label="Virtual KY-023 Thumbstick"
+                      >
+                        <div className="absolute inset-x-3 top-1/2 h-px bg-slate-800 pointer-events-none" />
+                        <div className="absolute inset-y-3 left-1/2 w-px bg-slate-800 pointer-events-none" />
+
+                        <div
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-b from-slate-600 to-slate-800 border-2 border-amber-500/80 shadow-md pointer-events-none transition-transform duration-75"
+                          style={{
+                            transform: `translate(${stickUi.x * 22}px, ${stickUi.y * 22}px)`,
+                          }}
+                        />
+                      </div>
+
+                      {/* Click / Select button (JOY_SW GPIO27) + Home */}
+                      <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          data-testid="sim-stick-click"
+                          onPointerDown={handleStickClickDown}
+                          onPointerUp={handleStickClickUp}
+                          onPointerCancel={handleStickClickUp}
+                          onMouseLeave={handleStickClickUp}
+                          className={`py-1.5 px-1 text-[11px] font-semibold rounded-md border transition-colors touch-manipulation ${
+                            stickUi.pressed
+                              ? 'bg-[#D95D16] text-white border-[#D95D16]'
+                              : 'bg-[#111318] text-slate-200 border-slate-700 hover:border-amber-500'
+                          }`}
+                        >
+                          {simT.stickClickBtn}
+                        </button>
+
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            triggerKeyDown('D');
+                          }}
+                          onPointerUp={triggerKeyUp}
+                          onPointerLeave={triggerKeyUp}
+                          onPointerCancel={triggerKeyUp}
+                          className="py-1.5 px-1 text-[11px] font-semibold rounded-md bg-[#111318] text-slate-200 border border-slate-700 hover:border-slate-500 inline-flex items-center justify-center gap-1 touch-manipulation"
+                        >
+                          <Home className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          <span>Home</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 4x4 Membrane Touch Keypad */}
+                    <div className="col-span-7 bg-[#181C24] border border-slate-800 rounded-xl p-2 sm:p-2.5 flex flex-col justify-between">
+                      <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1.5">
+                        <span>4×4 KEYPAD</span>
+                        <span className="hidden sm:inline">* PAGE · # OK · 0 STOP</span>
+                        <span className="sm:hidden"># OK · 0 STOP</span>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1 sm:gap-1.5" data-testid="sim-keypad">
+                        {KEYPAD_ROWS.flat().map((keyChar) => {
+                          const isStop = keyChar === '0';
+                          const isAction = ['A', 'B', 'C', 'D', '*', '#'].includes(keyChar);
+                          const isPressed = activePadKey === keyChar;
+                          return (
+                            <button
+                              key={keyChar}
+                              type="button"
+                              data-testid={`keypad-btn-${keyChar === '*' ? 'star' : keyChar === '#' ? 'hash' : keyChar}`}
+                              onPointerDown={(e) => {
+                                e.preventDefault();
+                                triggerKeyDown(keyChar);
+                              }}
+                              onPointerUp={triggerKeyUp}
+                              onPointerCancel={triggerKeyUp}
+                              onPointerLeave={triggerKeyUp}
+                              className={`min-h-[34px] sm:min-h-[38px] rounded-md text-xs font-bold border transition-all touch-manipulation select-none ${
+                                isPressed
+                                  ? 'scale-95 bg-amber-500 text-slate-950 border-amber-400'
+                                  : isStop
+                                    ? 'bg-rose-950/70 text-rose-200 border-rose-800 hover:bg-rose-900'
+                                    : isAction
+                                      ? 'bg-[#202633] text-amber-300 border-slate-700 hover:border-amber-500/70'
+                                      : 'bg-[#111318] text-white border-slate-700 hover:border-slate-500'
+                              }`}
+                            >
+                              {keyChar}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>

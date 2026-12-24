@@ -1,17 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
-  Gamepad2,
+  Home,
   Keyboard,
   Maximize2,
   Minimize2,
   RotateCcw,
   Smartphone,
 } from 'lucide-react';
-import { TFT_HEIGHT, TFT_WIDTH, rgb565ToRgba } from '../utils/espProjectSimulator';
+import { KEYPAD_ROWS, TFT_HEIGHT, TFT_WIDTH, rgb565ToRgba } from '../utils/espProjectSimulator';
 import { createPortCityEngine, stepPortCityEngine, PortCityState } from '../utils/portCityEngine';
 
 type ControlMode = 'keyboard-mouse' | 'touch';
@@ -20,18 +16,23 @@ export const PortCity2Page: React.FC = () => {
   const [controlMode, setControlMode] = useState<ControlMode>('keyboard-mouse');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fullscreenNote, setFullscreenNote] = useState('');
+  const isFullscreenRef = useRef(false);
+  isFullscreenRef.current = isFullscreen;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stickPadRef = useRef<HTMLDivElement | null>(null);
+  const stickPointerIdRef = useRef<number | null>(null);
   const engineRef = useRef<PortCityState>(createPortCityEngine());
   const fbRef = useRef<Uint16Array>(new Uint16Array(TFT_WIDTH * TFT_HEIGHT));
   const imgDataRef = useRef<ImageData | null>(null);
 
   // Live hardware input state kept in refs for zero-lag animation loop
   const keysDownRef = useRef<Set<string>>(new Set());
-  const touchDirRef = useRef({ up: false, down: false, left: false, right: false });
+  const touchJoyRef = useRef({ x: 0, y: 0, pressed: false });
   const touchKeyRef = useRef<string | null>(null);
-  const touchActionRef = useRef(false);
+  const [stickUi, setStickUi] = useState({ x: 0, y: 0, pressed: false });
+  const [activePadKey, setActivePadKey] = useState<string | null>(null);
   const mouseSteerRef = useRef(0);
   const mouseSteerTimeoutRef = useRef<number | null>(null);
   const draggingRef = useRef(false);
@@ -43,36 +44,48 @@ export const PortCity2Page: React.FC = () => {
     fbRef.current.fill(0);
   }, []);
 
-  // Track fullscreen state so Esc or browser exit updates button label
+  // Track native fullscreen exit (e.g. Esc key) and support Esc exit for CSS full-viewport fallback
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen && !document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [isFullscreen]);
 
-  // If user switches to Touch mode while fullscreen, exit fullscreen cleanly
+  // If user switches modes while fullscreen, clear note
   useEffect(() => {
-    if (controlMode === 'touch' && document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    }
     setFullscreenNote('');
   }, [controlMode]);
 
   const toggleFullscreen = async () => {
-    if (controlMode !== 'keyboard-mouse') return;
     setFullscreenNote('');
-    try {
+    if (isFullscreen) {
       if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else if (stageRef.current?.requestFullscreen) {
+        await document.exitFullscreen().catch(() => {});
+      }
+      setIsFullscreen(false);
+      return;
+    }
+
+    setIsFullscreen(true);
+    try {
+      if (stageRef.current?.requestFullscreen) {
         await stageRef.current.requestFullscreen();
-      } else {
-        setFullscreenNote('Full screen is not supported by this browser.');
       }
     } catch {
-      setFullscreenNote('Could not enter full screen. Click the game screen and try again.');
+      // Keep full-viewport fixed overlay active even if native Fullscreen API is blocked (e.g. iframe)
     }
   };
 
@@ -103,7 +116,7 @@ export const PortCity2Page: React.FC = () => {
       if (key === 'm' || key === 'b' || code === 'Tab') {
         keysDownRef.current.add('MENU');
       }
-      if (key === 'c' || (code === 'Escape' && !document.fullscreenElement)) {
+      if (key === 'c' || (code === 'Escape' && !document.fullscreenElement && !isFullscreenRef.current)) {
         keysDownRef.current.add('SKIP');
       }
     };
@@ -212,13 +225,10 @@ export const PortCity2Page: React.FC = () => {
         else if (kd.has('DIGIT_5')) activeKey = '5';
         else if (joyPressed) activeKey = 'A';
       } else {
-        const td = touchDirRef.current;
-        if (td.up) joyY -= 1;
-        if (td.down) joyY += 1;
-        if (td.left) joyX -= 1;
-        if (td.right) joyX += 1;
-        joyPressed = touchActionRef.current;
-        activeKey = touchKeyRef.current ?? (touchActionRef.current ? 'A' : null);
+        joyX = touchJoyRef.current.x;
+        joyY = touchJoyRef.current.y;
+        joyPressed = touchJoyRef.current.pressed;
+        activeKey = touchKeyRef.current ?? (touchJoyRef.current.pressed ? 'A' : null);
       }
 
       stepPortCityEngine(engineRef.current, fbRef.current, dtMs, {
@@ -259,41 +269,68 @@ export const PortCity2Page: React.FC = () => {
     return () => window.cancelAnimationFrame(rafId);
   }, [controlMode]);
 
-  const bindDir = (dir: keyof typeof touchDirRef.current) => ({
-    onPointerDown: (e: React.PointerEvent) => {
-      e.preventDefault();
-      touchDirRef.current[dir] = true;
-    },
-    onPointerUp: () => {
-      touchDirRef.current[dir] = false;
-    },
-    onPointerLeave: () => {
-      touchDirRef.current[dir] = false;
-    },
-    onPointerCancel: () => {
-      touchDirRef.current[dir] = false;
-    },
-  });
+  const updateStickFromPointer = useCallback((clientX: number, clientY: number) => {
+    const pad = stickPadRef.current;
+    if (!pad) return;
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.36;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    const scale = dist > maxR && dist > 0 ? maxR / dist : 1;
+    const normX = Math.max(-1, Math.min(1, (dx * scale) / maxR));
+    const normY = Math.max(-1, Math.min(1, (dy * scale) / maxR));
+    touchJoyRef.current.x = normX;
+    touchJoyRef.current.y = normY;
+    setStickUi((prev) => ({ ...prev, x: normX, y: normY }));
+  }, []);
 
-  const bindKey = (key: string) => ({
-    onPointerDown: (e: React.PointerEvent) => {
-      e.preventDefault();
-      if (key === 'A') touchActionRef.current = true;
-      touchKeyRef.current = key;
-    },
-    onPointerUp: () => {
-      if (key === 'A') touchActionRef.current = false;
-      if (touchKeyRef.current === key) touchKeyRef.current = null;
-    },
-    onPointerLeave: () => {
-      if (key === 'A') touchActionRef.current = false;
-      if (touchKeyRef.current === key) touchKeyRef.current = null;
-    },
-    onPointerCancel: () => {
-      if (key === 'A') touchActionRef.current = false;
-      if (touchKeyRef.current === key) touchKeyRef.current = null;
-    },
-  });
+  const handleStickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    stickPointerIdRef.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    updateStickFromPointer(e.clientX, e.clientY);
+  };
+
+  const handleStickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stickPointerIdRef.current !== e.pointerId) return;
+    updateStickFromPointer(e.clientX, e.clientY);
+  };
+
+  const handleStickPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stickPointerIdRef.current !== e.pointerId) return;
+    stickPointerIdRef.current = null;
+    touchJoyRef.current.x = 0;
+    touchJoyRef.current.y = 0;
+    setStickUi((prev) => ({ ...prev, x: 0, y: 0 }));
+  };
+
+  const handleStickClickDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    touchJoyRef.current.pressed = true;
+    setStickUi((prev) => ({ ...prev, pressed: true }));
+  };
+
+  const handleStickClickUp = () => {
+    touchJoyRef.current.pressed = false;
+    setStickUi((prev) => ({ ...prev, pressed: false }));
+  };
+
+  const triggerPadDown = (keyChar: string) => {
+    touchKeyRef.current = keyChar;
+    setActivePadKey(keyChar);
+    if (keyChar === 'A') {
+      touchJoyRef.current.pressed = true;
+    }
+  };
+
+  const triggerPadUp = () => {
+    touchKeyRef.current = null;
+    touchJoyRef.current.pressed = false;
+    setActivePadKey(null);
+  };
 
   return (
     <section className="py-10 lg:py-14 bg-white min-h-[75vh]">
@@ -348,25 +385,23 @@ export const PortCity2Page: React.FC = () => {
             </button>
           </div>
 
-          {controlMode === 'keyboard-mouse' && (
-            <button
-              type="button"
-              onClick={() => void toggleFullscreen()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1F2328] hover:bg-[#075985] rounded-lg transition-colors"
-            >
-              {isFullscreen ? (
-                <>
-                  <Minimize2 className="w-4 h-4" aria-hidden="true" />
-                  <span>Exit Full Screen</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-4 h-4" aria-hidden="true" />
-                  <span>Full Screen</span>
-                </>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1F2328] hover:bg-[#075985] rounded-lg transition-colors"
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                <span>Exit Full Screen</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-4 h-4" aria-hidden="true" />
+                <span>Full Screen</span>
+              </>
+            )}
+          </button>
         </div>
 
         {fullscreenNote && (
@@ -378,17 +413,23 @@ export const PortCity2Page: React.FC = () => {
         {/* Game Screen Stage */}
         <div
           ref={stageRef}
-          className={`rounded-2xl bg-[#111318] border border-slate-800 flex flex-col items-center justify-center p-4 sm:p-6 ${
-            isFullscreen ? 'w-screen h-screen rounded-none border-none p-2' : ''
-          }`}
+          className={
+            isFullscreen
+              ? 'fixed inset-0 z-50 w-screen h-dvh bg-[#0B0E14] flex flex-col p-2.5 sm:p-4 m-0 gap-2.5 overflow-hidden'
+              : 'rounded-2xl bg-[#111318] border border-slate-800 flex flex-col items-center justify-center p-4 sm:p-5'
+          }
         >
-          {isFullscreen && controlMode === 'keyboard-mouse' && (
-            <div className="w-full max-w-5xl flex items-center justify-between text-xs text-slate-300 pb-2 px-2">
-              <span>WASD / Arrows: Move &amp; Turn · Drag Mouse: Look · E/Click: Action · M: Menu · Esc: Exit</span>
+          {isFullscreen && (
+            <div className="shrink-0 w-full flex items-center justify-between gap-3">
+              <span className="text-[11px] text-slate-300 truncate">
+                {controlMode === 'keyboard-mouse'
+                  ? 'WASD / Arrows: Move & Turn · Drag Mouse: Look · E/Click: Action · M: Menu · Esc: Exit'
+                  : 'Port City 2 · Touch Controls'}
+              </span>
               <button
                 type="button"
                 onClick={() => void toggleFullscreen()}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-white font-semibold"
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#181C24] hover:bg-slate-800 text-white text-xs font-semibold border border-slate-700"
               >
                 <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Exit Full Screen</span>
@@ -396,114 +437,173 @@ export const PortCity2Page: React.FC = () => {
             </div>
           )}
 
-          <canvas
-            ref={canvasRef}
-            width={TFT_WIDTH}
-            height={TFT_HEIGHT}
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerUp={handleCanvasPointerUp}
-            onPointerCancel={handleCanvasPointerUp}
-            className={`w-full aspect-[160/128] rounded-lg border border-slate-700 bg-black select-none ${
-              controlMode === 'keyboard-mouse' ? 'cursor-crosshair' : ''
-            } ${isFullscreen ? 'max-h-[88vh] max-w-[110vh]' : 'max-w-[760px]'}`}
-            style={{ imageRendering: 'pixelated' }}
-          />
+          <div
+            className={
+              isFullscreen
+                ? 'flex-1 min-h-0 flex flex-col md:flex-row gap-3 items-stretch'
+                : controlMode === 'touch'
+                  ? 'w-full space-y-3'
+                  : 'w-full flex justify-center'
+            }
+          >
+            {isFullscreen ? (
+              <div
+                className="flex-1 min-h-0 w-full flex items-center justify-center"
+                style={{ containerType: 'size' }}
+              >
+                <canvas
+                  ref={canvasRef}
+                  width={TFT_WIDTH}
+                  height={TFT_HEIGHT}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerUp={handleCanvasPointerUp}
+                  onPointerCancel={handleCanvasPointerUp}
+                  className={`rounded border border-slate-800 bg-black select-none ${
+                    controlMode === 'keyboard-mouse' ? 'cursor-crosshair' : ''
+                  }`}
+                  style={{
+                    imageRendering: 'pixelated',
+                    width: 'min(100cqw, calc(100cqh * 1.25))',
+                    height: 'min(100cqh, calc(100cqw * 0.8))',
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="w-full flex justify-center">
+                <canvas
+                  ref={canvasRef}
+                  width={TFT_WIDTH}
+                  height={TFT_HEIGHT}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerUp={handleCanvasPointerUp}
+                  onPointerCancel={handleCanvasPointerUp}
+                  className={`w-full aspect-[5/4] rounded-lg border border-slate-700 bg-black select-none ${
+                    controlMode === 'touch' ? 'max-w-[300px]' : 'max-w-[520px]'
+                  } ${controlMode === 'keyboard-mouse' ? 'cursor-crosshair' : ''}`}
+                  style={{ imageRendering: 'pixelated' }}
+                />
+              </div>
+            )}
+
+            {controlMode === 'touch' && (
+              <div
+                className={
+                  isFullscreen
+                    ? 'shrink-0 md:w-[350px] flex flex-col justify-center pt-2 md:pt-0 border-t md:border-t-0 md:border-l border-slate-800 md:pl-3'
+                    : 'w-full max-w-[560px] mx-auto pt-3 border-t border-slate-800'
+                }
+              >
+                <div className="grid grid-cols-12 gap-2 sm:gap-3 items-stretch">
+                  {/* KY-023 Virtual Thumbstick + SW Click + Home */}
+                  <div className="col-span-5 flex flex-col items-center justify-between gap-2 bg-[#181C24] border border-slate-800 rounded-xl p-2 sm:p-2.5">
+                    <div className="w-full flex items-center justify-between text-[10px] text-slate-400">
+                      <span>KY-023</span>
+                      <span>STICK</span>
+                    </div>
+
+                    <div
+                      ref={stickPadRef}
+                      onPointerDown={handleStickPointerDown}
+                      onPointerMove={handleStickPointerMove}
+                      onPointerUp={handleStickPointerUp}
+                      onPointerCancel={handleStickPointerUp}
+                      className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#0D1016] border-2 border-slate-700 touch-none select-none flex items-center justify-center cursor-grab active:cursor-grabbing"
+                      aria-label="Virtual KY-023 Thumbstick"
+                    >
+                      <div className="absolute inset-x-3 top-1/2 h-px bg-slate-800 pointer-events-none" />
+                      <div className="absolute inset-y-3 left-1/2 w-px bg-slate-800 pointer-events-none" />
+
+                      <div
+                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-b from-slate-600 to-slate-800 border-2 border-amber-500/80 shadow-md pointer-events-none transition-transform duration-75"
+                        style={{
+                          transform: `translate(${stickUi.x * 22}px, ${stickUi.y * 22}px)`,
+                        }}
+                      />
+                    </div>
+
+                    <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onPointerDown={handleStickClickDown}
+                        onPointerUp={handleStickClickUp}
+                        onPointerCancel={handleStickClickUp}
+                        onMouseLeave={handleStickClickUp}
+                        className={`py-1.5 px-1 text-[11px] font-semibold rounded-md border transition-colors touch-manipulation ${
+                          stickUi.pressed
+                            ? 'bg-[#D95D16] text-white border-[#D95D16]'
+                            : 'bg-[#111318] text-slate-200 border-slate-700 hover:border-amber-500'
+                        }`}
+                      >
+                        Click Stick
+                      </button>
+
+                      <button
+                        type="button"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          triggerPadDown('B');
+                        }}
+                        onPointerUp={triggerPadUp}
+                        onPointerLeave={triggerPadUp}
+                        onPointerCancel={triggerPadUp}
+                        className="py-1.5 px-1 text-[11px] font-semibold rounded-md bg-[#111318] text-slate-200 border border-slate-700 hover:border-slate-500 inline-flex items-center justify-center gap-1 touch-manipulation"
+                      >
+                        <Home className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>Menu</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4x4 Membrane Touch Keypad (identical layout to St. Joseph ESP) */}
+                  <div className="col-span-7 bg-[#181C24] border border-slate-800 rounded-xl p-2 sm:p-2.5 flex flex-col justify-between">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1.5">
+                      <span>4×4 KEYPAD</span>
+                      <span>A ACT · B MENU · C SKIP</span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1 sm:gap-1.5">
+                      {KEYPAD_ROWS.flat().map((keyChar) => {
+                        const isStop = keyChar === '0';
+                        const isAction = ['A', 'B', 'C', 'D', '*', '#'].includes(keyChar);
+                        const isPressed = activePadKey === keyChar;
+                        return (
+                          <button
+                            key={keyChar}
+                            type="button"
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              triggerPadDown(keyChar);
+                            }}
+                            onPointerUp={triggerPadUp}
+                            onPointerCancel={triggerPadUp}
+                            onPointerLeave={triggerPadUp}
+                            className={`min-h-[34px] sm:min-h-[38px] rounded-md text-xs font-bold border transition-all touch-manipulation select-none ${
+                              isPressed
+                                ? 'scale-95 bg-amber-500 text-slate-950 border-amber-400'
+                                : isStop
+                                  ? 'bg-rose-950/70 text-rose-200 border-rose-800 hover:bg-rose-900'
+                                  : isAction
+                                    ? 'bg-[#202633] text-amber-300 border-slate-700 hover:border-amber-500/70'
+                                    : 'bg-[#111318] text-white border-slate-700 hover:border-slate-500'
+                            }`}
+                          >
+                            {keyChar}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Touch Controls Pad (only shown in Touch Controls mode) */}
-        {controlMode === 'touch' ? (
-          <div className="rounded-xl bg-[#F4F5F6] border border-slate-200 p-5 space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
-              {/* D-Pad */}
-              <div className="flex flex-col items-center gap-2 select-none touch-none">
-                <button
-                  type="button"
-                  aria-label="Move Forward"
-                  {...bindDir('up')}
-                  className="w-16 h-14 rounded-xl bg-white active:bg-[#075985] active:text-white border border-slate-300 flex items-center justify-center text-[#1F2328] shadow-sm"
-                >
-                  <ChevronUp className="w-7 h-7" />
-                </button>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    aria-label="Turn Left"
-                    {...bindDir('left')}
-                    className="w-16 h-14 rounded-xl bg-white active:bg-[#075985] active:text-white border border-slate-300 flex items-center justify-center text-[#1F2328] shadow-sm"
-                  >
-                    <ChevronLeft className="w-7 h-7" />
-                  </button>
-                  <div className="w-16 h-14 rounded-xl bg-slate-200/70 flex items-center justify-center">
-                    <Gamepad2 className="w-5 h-5 text-slate-500" aria-hidden="true" />
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Turn Right"
-                    {...bindDir('right')}
-                    className="w-16 h-14 rounded-xl bg-white active:bg-[#075985] active:text-white border border-slate-300 flex items-center justify-center text-[#1F2328] shadow-sm"
-                  >
-                    <ChevronRight className="w-7 h-7" />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Move Backward"
-                  {...bindDir('down')}
-                  className="w-16 h-14 rounded-xl bg-white active:bg-[#075985] active:text-white border border-slate-300 flex items-center justify-center text-[#1F2328] shadow-sm"
-                >
-                  <ChevronDown className="w-7 h-7" />
-                </button>
-              </div>
-
-              {/* Action & Keypad buttons */}
-              <div className="space-y-4 select-none touch-none">
-                <div className="grid grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    {...bindKey('A')}
-                    className="py-4 rounded-xl bg-[#075985] active:bg-[#0C4A6E] text-white text-sm font-bold"
-                  >
-                    Action (A)
-                  </button>
-                  <button
-                    type="button"
-                    {...bindKey('B')}
-                    className="py-4 rounded-xl bg-[#1F2328] active:bg-slate-700 text-white text-sm font-bold"
-                  >
-                    Menu (B)
-                  </button>
-                  <button
-                    type="button"
-                    {...bindKey('C')}
-                    className="py-4 rounded-xl bg-white active:bg-slate-200 text-[#1F2328] border border-slate-300 text-sm font-bold"
-                  >
-                    Skip (C)
-                  </button>
-                </div>
-
-                <div>
-                  <p className="text-xs font-medium text-slate-500 mb-2 text-center sm:text-left">
-                    Menu / Room / TV Keys
-                  </p>
-                  <div className="grid grid-cols-5 gap-2">
-                    {['1', '2', '3', '4', '5'].map((num) => (
-                      <button
-                        key={num}
-                        type="button"
-                        {...bindKey(num)}
-                        className="py-3 rounded-lg bg-white active:bg-[#075985] active:text-white border border-slate-300 text-sm font-bold text-[#1F2328]"
-                      >
-                        {num}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="rounded-xl bg-[#F4F5F6] border border-slate-200 p-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        {/* Keyboard & Mouse Quick Guide (in Touch mode controls are right inside the console above) */}
+        {controlMode === 'keyboard-mouse' && (
+          <div className="rounded-xl bg-[#F4F5F6] border border-slate-200 p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div>
               <p className="font-semibold text-[#1F2328]">Move &amp; Turn</p>
               <p className="text-slate-600 mt-0.5">W / A / S / D or Arrow keys</p>
