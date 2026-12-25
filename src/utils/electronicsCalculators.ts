@@ -362,6 +362,58 @@ export function calculatePowerFromVR(voltageVolts: number, resistanceOhms: numbe
   return calculateOhmsLawFromVR(voltageVolts, resistanceOhms);
 }
 
+export function calculateResistanceFromVP(voltageVolts: number, powerWatts: number): OhmsLawResult {
+  if (!Number.isFinite(voltageVolts) || !Number.isFinite(powerWatts) || voltageVolts <= 0 || powerWatts <= 0) {
+    return { valid: false, voltage: 0, current: 0, resistance: 0, power: 0 };
+  }
+  const resistance = (voltageVolts * voltageVolts) / powerWatts;
+  const current = powerWatts / voltageVolts;
+  return {
+    valid: true,
+    voltage: voltageVolts,
+    current: Math.round(current * 1000) / 1000,
+    resistance: Math.round(resistance * 1000) / 1000,
+    power: powerWatts,
+  };
+}
+
+export function calculateResistanceFromPI(powerWatts: number, currentAmps: number): OhmsLawResult {
+  if (!Number.isFinite(powerWatts) || !Number.isFinite(currentAmps) || powerWatts < 0 || currentAmps <= 0) {
+    return { valid: false, voltage: 0, current: 0, resistance: 0, power: 0 };
+  }
+  const resistance = powerWatts / (currentAmps * currentAmps);
+  const voltage = powerWatts / currentAmps;
+  return {
+    valid: true,
+    voltage: Math.round(voltage * 1000) / 1000,
+    current: currentAmps,
+    resistance: Math.round(resistance * 1000) / 1000,
+    power: powerWatts,
+  };
+}
+
+const E24_SERIES = [1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1];
+
+export function nearestE24Up(ohms: number): number {
+  if (!Number.isFinite(ohms) || ohms <= 0) return 0;
+  const exp = Math.floor(Math.log10(ohms));
+  const scaled = ohms / Math.pow(10, exp);
+  const match = E24_SERIES.find((v) => v >= scaled - 1e-9);
+  if (match !== undefined) return Number((match * Math.pow(10, exp)).toPrecision(3));
+  return Number((1.0 * Math.pow(10, exp + 1)).toPrecision(3));
+}
+
+export function recommendResistorWattage(powerWatts: number): string {
+  const safe = powerWatts * 2;
+  if (safe <= 0.125) return '1/8 W (0.125 W)';
+  if (safe <= 0.25) return '1/4 W (0.25 W)';
+  if (safe <= 0.5) return '1/2 W (0.5 W)';
+  if (safe <= 1) return '1 W';
+  if (safe <= 2) return '2 W';
+  if (safe <= 5) return '5 W';
+  return `${Math.ceil(safe)} W power resistor`;
+}
+
 export interface VoltageDividerResult {
   valid: boolean;
   voutVolts: number;

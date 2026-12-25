@@ -33,7 +33,95 @@ function createGeminiClient(): GoogleGenAI | null {
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '1mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Standard protective response headers (keep framing allowed for preview & do not block WebUSB/BLE)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), payment=()');
+    if (isProduction && (req.secure || req.headers['x-forwarded-proto'] === 'https')) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '64kb' }));
+
+  const MAX_RATE_ENTRIES = 2000;
+  function createRateLimiter(options: { windowMs: number; maxRequests: number; message: string }) {
+    const hits = new Map<string, { count: number; resetAt: number }>();
+
+    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const now = Date.now();
+      if (hits.size >= MAX_RATE_ENTRIES) {
+        for (const [key, entry] of hits) {
+          if (entry.resetAt <= now) hits.delete(key);
+        }
+        while (hits.size >= MAX_RATE_ENTRIES) {
+          const oldestKey = hits.keys().next().value;
+          if (!oldestKey) break;
+          hits.delete(oldestKey);
+        }
+      }
+
+      const ip = req.ip || req.socket.remoteAddress || 'unknown';
+      const existing = hits.get(ip);
+      if (!existing || existing.resetAt <= now) {
+        hits.set(ip, { count: 1, resetAt: now + options.windowMs });
+        next();
+        return;
+      }
+
+      if (existing.count >= options.maxRequests) {
+        const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+        res.setHeader('Retry-After', String(retryAfterSec));
+        res.status(429).json({ error: options.message });
+        return;
+      }
+
+      existing.count += 1;
+      next();
+    };
+  }
+
+  function setBoundedCache<T extends { expiresAt: number }>(
+    cache: Map<string, T>,
+    key: string,
+    value: T,
+    maxEntries: number
+  ) {
+    const now = Date.now();
+    if (cache.size >= maxEntries) {
+      for (const [k, entry] of cache) {
+        if (entry.expiresAt <= now) cache.delete(k);
+      }
+      while (cache.size >= maxEntries) {
+        const oldestKey = cache.keys().next().value;
+        if (!oldestKey) break;
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(key, value);
+  }
+
+  function cleanTextParam(raw: unknown, maxLen: number): string {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, maxLen);
+  }
+
+  const publicApiLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 45,
+    message: 'Too many requests right now. Please wait a moment and try again.',
+  });
+
+  const geminiApiLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 12,
+    message: 'Too many questions sent in a minute. Please wait a moment and try again.',
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok' });
@@ -49,7 +137,7 @@ async function startServer() {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(7000),
       headers: {
-        'User-Agent': 'AaronJosephElectronics-StJosephESP/1.0 (+https://aaronjosephelectronics.local)',
+        'User-Agent': 'AaronJosephElectronics-StJosephESP/1.0 (+https://aaron-joseph-electronics.onrender.com)',
         Accept: 'application/rss+xml, application/xml, text/xml, */*',
       },
     });
@@ -60,13 +148,13 @@ async function startServer() {
     return parseRssXml(xml, category, fallbackSource, 10);
   }
 
-  app.get('/api/news', async (req, res) => {
-    const rawCat = typeof req.query.category === 'string' ? req.query.category.toLowerCase() : 'international';
+  app.get('/api/news', publicApiLimiter, async (req, res) => {
+    const rawCat = cleanTextParam(req.query.category, 24).toLowerCase() || 'international';
     const category: NewsCategory =
       rawCat === 'local' || rawCat === 'national' || rawCat === 'international' ? rawCat : 'international';
 
-    const edition = getCountryEdition(typeof req.query.country === 'string' ? req.query.country : 'IN');
-    const rawCity = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 64) : '';
+    const edition = getCountryEdition(cleanTextParam(req.query.country, 8) || 'IN');
+    const rawCity = cleanTextParam(req.query.city, 64);
     const city = rawCity || edition.defaultCity;
     const forceRefresh = req.query.refresh === '1';
 
@@ -234,7 +322,12 @@ async function startServer() {
             updatedAt: new Date().toISOString(),
             articles,
           };
-          newsCache.set(cacheKey, { expiresAt: Date.now() + 3 * 60 * 1000, payload });
+          setBoundedCache(
+            newsCache,
+            cacheKey,
+            { expiresAt: Date.now() + 3 * 60 * 1000, payload },
+            120
+          );
           res.json(payload);
           return;
         }
@@ -354,14 +447,20 @@ async function startServer() {
     };
   }
 
-  app.get('/api/weather', async (req, res) => {
-    const edition = getCountryEdition(typeof req.query.country === 'string' ? req.query.country : 'IN');
-    const rawCity = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 64) : '';
+  app.get('/api/weather', publicApiLimiter, async (req, res) => {
+    const edition = getCountryEdition(cleanTextParam(req.query.country, 8) || 'IN');
+    const rawCity = cleanTextParam(req.query.city, 64);
     const city = rawCity || edition.defaultCity || 'Mundur';
     const rawLat = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
     const rawLon = typeof req.query.lon === 'string' ? Number(req.query.lon) : NaN;
-    const rawLabel = typeof req.query.label === 'string' ? req.query.label.trim().slice(0, 96) : '';
-    const hasExplicitCoords = Number.isFinite(rawLat) && Number.isFinite(rawLon);
+    const rawLabel = cleanTextParam(req.query.label, 96);
+    const hasExplicitCoords =
+      Number.isFinite(rawLat) &&
+      Number.isFinite(rawLon) &&
+      rawLat >= -90 &&
+      rawLat <= 90 &&
+      rawLon >= -180 &&
+      rawLon <= 180;
     const forceRefresh = req.query.refresh === '1';
 
     const cacheKey = hasExplicitCoords
@@ -492,7 +591,12 @@ async function startServer() {
               history,
             };
 
-            weatherCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, payload });
+            setBoundedCache(
+              weatherCache,
+              cacheKey,
+              { expiresAt: Date.now() + 10 * 60 * 1000, payload },
+              200
+            );
             res.json(payload);
             return;
           }
@@ -501,7 +605,12 @@ async function startServer() {
 
       // Secondary live weather fallback when Open-Meteo is rate-limited (429) or unreachable
       const wttrPayload = await fetchWttrFallback(lat, lon, cityLabel);
-      weatherCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, payload: wttrPayload });
+      setBoundedCache(
+        weatherCache,
+        cacheKey,
+        { expiresAt: Date.now() + 10 * 60 * 1000, payload: wttrPayload },
+        200
+      );
       res.json(wttrPayload);
     } catch {
       if (cached) {
@@ -516,17 +625,21 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ask-gemini', async (req, res) => {
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+  app.post('/api/ask-gemini', geminiApiLimiter, async (req, res) => {
+    const question = cleanTextParam(req.body?.question, 801);
     if (!question) {
       res.status(400).json({ error: 'Please enter a technical question before submitting.' });
+      return;
+    }
+    if (question.length > 800) {
+      res.status(400).json({ error: 'Please keep your question under 800 characters.' });
       return;
     }
 
     const ai = createGeminiClient();
     if (!ai) {
       res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to enable the assistant.',
+        error: 'The Q&A service is not configured right now.',
       });
       return;
     }
@@ -543,14 +656,14 @@ async function startServer() {
 
       const answer = response.text?.trim();
       if (!answer) {
-        res.status(502).json({ error: 'Received an empty response from Gemini. Please try again.' });
+        res.status(502).json({ error: 'Received an empty response. Please try again.' });
         return;
       }
 
       res.json({ answer });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to query Gemini API.';
-      res.status(500).json({ error: message });
+      console.error('Failed to process /api/ask-gemini request:', error);
+      res.status(502).json({ error: 'Could not generate an answer right now. Please try again later.' });
     }
   });
 

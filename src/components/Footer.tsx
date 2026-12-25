@@ -4,6 +4,7 @@ import { AjeLogo } from './AjeLogo';
 import { useLanguage } from '../context/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../utils/translations';
 import { AppView } from './Navbar';
+import { OFFICIAL_GITHUB_REPO, TrustInfoModal, TrustTab } from './TrustInfoModal';
 
 interface FooterProps {
   onNavigate?: (view: AppView, anchor?: string) => void;
@@ -12,6 +13,13 @@ interface FooterProps {
 export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
   const { language, setLanguage, t } = useLanguage();
   const [copiedLink, setCopiedLink] = useState(false);
+  const [trustModalOpen, setTrustModalOpen] = useState(false);
+  const [trustTab, setTrustTab] = useState<TrustTab>('privacy');
+
+  const openTrustTab = (tab: TrustTab) => {
+    setTrustTab(tab);
+    setTrustModalOpen(true);
+  };
 
   const handleCopyWebsiteLink = async () => {
     try {
@@ -49,7 +57,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
 
           <div className="flex flex-wrap items-center gap-3">
             <a
-              href="https://github.com/aaronjoseph-electronics/st-joseph-esp"
+              href={OFFICIAL_GITHUB_REPO}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-[#F4F5F6] hover:bg-slate-200 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
@@ -123,6 +131,12 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             <a href="#part-finders" onClick={(e) => go(e, 'home', '#part-finders')} className="hover:text-[#1F2328]">
               Part Finders
             </a>
+            <a href="#pinouts" onClick={(e) => go(e, 'home', '#pinouts')} className="hover:text-[#075985] font-medium">
+              Board Pinouts
+            </a>
+            <a href="#bench-tools" onClick={(e) => go(e, 'home', '#bench-tools')} className="hover:text-[#075985] font-medium">
+              Wire &amp; Power Tools
+            </a>
             <a href="#codes" onClick={(e) => go(e, 'home', '#codes')} className="hover:text-[#1F2328]">
               Example Codes
             </a>
@@ -154,9 +168,39 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               Weather Station
             </a>
           </div>
-          <span>© {new Date().getFullYear()} Aaron Joseph Electronics</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => openTrustTab('privacy')}
+              className="hover:text-[#075985] font-medium transition-colors"
+            >
+              Privacy &amp; Permissions
+            </button>
+            <button
+              type="button"
+              onClick={() => openTrustTab('safety')}
+              className="hover:text-[#075985] font-medium transition-colors"
+            >
+              Safety Notice
+            </button>
+            <button
+              type="button"
+              onClick={() => openTrustTab('contact')}
+              className="hover:text-[#075985] font-medium transition-colors"
+            >
+              Contact &amp; Report Bug
+            </button>
+            <span>© {new Date().getFullYear()} Aaron Joseph Electronics</span>
+          </div>
         </div>
       </div>
+
+      <TrustInfoModal
+        open={trustModalOpen}
+        activeTab={trustTab}
+        onTabChange={setTrustTab}
+        onClose={() => setTrustModalOpen(false)}
+      />
     </footer>
   );
 };

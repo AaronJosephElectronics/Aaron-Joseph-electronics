@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Copy, Download, Loader2, X } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { ChromeInstallFallbackButton } from './ApkFallbackGuide';
 
 export type StandaloneAppId = 'esp' | 'led';
 
 const ST_JOSEPH_ICON_SRC = '/st-joseph-photo.png';
-const PRODUCTION_BASE_URL = 'https://aaron-joseph-electronics.onrender.com';
 
 export const STANDALONE_APP_META: Record<
   StandaloneAppId,
@@ -97,23 +97,10 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
   const { isInstallable, isInstalled, installPhase, isIOS, install } =
     usePWAInstall();
   const [showModal, setShowModal] = useState(false);
-  const [copiedUrl, setCopiedUrl] = useState(false);
 
-  const standaloneUrl = `${PRODUCTION_BASE_URL}${meta.path}`;
-
-  if (isInstalled && isActiveRoute && installPhase !== 'installed') {
+  if (isInstalled && isActiveRoute) {
     return null;
   }
-
-  const handleCopyUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(standaloneUrl);
-      setCopiedUrl(true);
-      window.setTimeout(() => setCopiedUrl(false), 2000);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
 
   const handleClick = async () => {
     if (isActiveRoute) {
@@ -244,36 +231,11 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
                   <p>3. Confirm to place <strong>{meta.name}</strong> on your home screen.</p>
                 </div>
 
-                <div className="space-y-2 rounded-lg bg-[#F0F9FF] border border-[#075985]/20 p-3 text-xs text-slate-700 leading-relaxed">
-                  <p className="font-semibold text-[#075985]">
-                    No &quot;Install app&quot; option (Android Go / Redmi A5)?
-                  </p>
-                  <p>
-                    Paste this app link into <strong>pwabuilder.com</strong> to generate an Android APK for <strong>{meta.name}</strong>:
-                  </p>
-                  <div className="flex items-center gap-1.5">
-                    <code className="flex-1 truncate rounded bg-white border border-slate-200 px-2 py-1 text-[11px] text-slate-800">
-                      {standaloneUrl}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyUrl()}
-                      className="inline-flex items-center gap-1 rounded bg-[#075985] hover:bg-[#0C4A6E] px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
-                    >
-                      {copiedUrl ? (
-                        <>
-                          <Check className="w-3 h-3" aria-hidden="true" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" aria-hidden="true" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
+                <ChromeInstallFallbackButton
+                  defaultApp={app}
+                  allowSwitchApp={false}
+                  variant="modal"
+                />
               </div>
             )}
 

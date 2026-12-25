@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Download, Loader2, Smartphone, WifiOff, X } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { ChromeInstallFallbackButton } from '../components/ApkFallbackGuide';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -117,8 +118,9 @@ export function usePWAInstall() {
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsInstalled(isStandalone);
-    if (isStandalone) {
-      setSharedInstallPhase('installed');
+    // Do NOT trigger the floating "installed" status banner when opening an already-installed app.
+    if (isStandalone && cachedInstallPhase === 'installed') {
+      setSharedInstallPhase('idle');
     }
 
     const userAgent = window.navigator.userAgent.toLowerCase();
@@ -177,9 +179,7 @@ export function usePWAInstall() {
   };
 
   const resetInstallStatus = () => {
-    if (cachedInstallPhase !== 'installed') {
-      setSharedInstallPhase('idle');
-    }
+    setSharedInstallPhase('idle');
   };
 
   return {
@@ -208,6 +208,14 @@ export const InstallStatusBanner: React.FC<InstallStatusBannerProps> = ({
   phase,
   onDismiss,
 }) => {
+  useEffect(() => {
+    if (phase !== 'installed') return;
+    const timer = window.setTimeout(() => {
+      onDismiss();
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [phase, onDismiss]);
+
   if (phase === 'idle') return null;
 
   const isSpinning = phase === 'prompting' || phase === 'installing';
@@ -297,7 +305,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
     usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
-  if (isInstalled && installPhase !== 'installed') {
+  if (isInstalled) {
     return null;
   }
 
@@ -380,10 +388,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 <p>{copy.iosStep2}</p>
               </div>
             ) : (
-              <div className="space-y-2 rounded-lg bg-slate-50 border border-slate-200 p-3.5 text-xs sm:text-sm text-slate-700">
-                <p>{copy.androidStep1}</p>
-                <p>{copy.androidStep2}</p>
-                <p>{copy.androidStep3}</p>
+              <div className="space-y-3">
+                <div className="space-y-2 rounded-lg bg-slate-50 border border-slate-200 p-3.5 text-xs sm:text-sm text-slate-700">
+                  <p>{copy.androidStep1}</p>
+                  <p>{copy.androidStep2}</p>
+                  <p>{copy.androidStep3}</p>
+                </div>
+                <ChromeInstallFallbackButton defaultApp="aje" allowSwitchApp variant="modal" />
               </div>
             )}
 

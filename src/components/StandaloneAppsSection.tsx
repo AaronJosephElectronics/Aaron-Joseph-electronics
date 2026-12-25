@@ -1,113 +1,120 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
-import { AjeLogo } from './AjeLogo';
 import { AppView } from './Navbar';
 import { StandaloneAppIcon, StandaloneAppInstallButton } from './StandaloneAppInstall';
+import { ChromeInstallFallbackButton } from './ApkFallbackGuide';
 
 interface StandaloneAppsSectionProps {
   onNavigate: (view: AppView, anchor?: string) => void;
 }
 
+const STANDALONE_CARDS = [
+  {
+    key: 'esp' as const,
+    view: 'st-joseph-esp' as const,
+    title: 'St. Joseph ESP',
+    subtitle: 'Bench Supply Console · Dual NodeMCU-32S',
+    description:
+      'Control and simulate the 0.5V–30V bench power supply with live V/A/W readouts, 4×4 keypad, analog thumbstick, and a 1.8" ST7735 display.',
+    highlights: [
+      'Full-screen TFT simulator & hardware controls',
+      'Built-in apps, games & wiring instructions',
+      'Works offline once installed',
+    ],
+  },
+  {
+    key: 'led' as const,
+    view: 'st-joseph-led' as const,
+    title: 'St. Joseph LED',
+    subtitle: 'LED Strip Controller · ESP32 Companion',
+    description:
+      'Phone-first LED strip controller designed to simplify wiring tests, 5V power checks, wireless updates, and custom lighting effects.',
+    highlights: [
+      'Pre-flash wiring tests & 5V safety alerts',
+      'USB/OTA upload & Bluetooth remote control',
+      'Built-in Pattern Maker saved on your device',
+    ],
+  },
+];
+
 export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ onNavigate }) => {
   return (
     <section id="apps" className="py-16 lg:py-20 border-b border-slate-200 bg-apps-grid">
-      <div className="max-w-[1200px] mx-auto px-6 space-y-8">
+      <div className="max-w-[1200px] mx-auto px-6 space-y-10">
         <div className="max-w-2xl mx-auto text-center space-y-2.5">
-          <p className="text-xs font-semibold tracking-wide text-[#075985] uppercase">
+          <p className="text-xs font-semibold text-[#075985]">
             Aaron Joseph Electronics · Official Apps
           </p>
-          <h2 className="text-3xl sm:text-4xl font-light text-[#282523] tracking-tight">
-            Standalone <strong className="font-bold">Apps</strong>
+          <h2 className="text-3xl sm:text-4xl font-bold text-[#1F2328] tracking-tight">
+            Standalone Apps
           </h2>
           <p className="text-base text-slate-600 leading-relaxed">
-            Built as standalone apps by <strong className="font-semibold text-slate-900">Aaron Joseph Electronics</strong>—and also included right inside the Aaron Joseph Electronics app and website.
+            Install these focused hardware apps directly on your phone or use them right here inside the website.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* St. Joseph ESP Standalone App */}
-          <article className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-6 shadow-sm hover:border-[#075985]/40 transition-colors">
-            <div className="space-y-4">
-              <div className="flex items-start justify-between gap-4">
-                <StandaloneAppIcon app="esp" size="md" />
-                <span className="text-xs font-semibold text-[#075985] tracking-wide uppercase">
-                  Standalone App
-                </span>
-              </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+          {STANDALONE_CARDS.map((card) => (
+            <article
+              key={card.key}
+              className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-6 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#075985]/40 hover:shadow-sm"
+            >
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <StandaloneAppIcon app={card.key} size="md" />
+                  <span className="text-xs font-medium text-slate-500">
+                    Standalone App
+                  </span>
+                </div>
 
-              <div>
-                <h3 className="text-2xl font-bold text-[#1F2328] tracking-tight">St. Joseph ESP</h3>
-                <p className="text-xs font-medium text-slate-500 mt-1">
-                  Original App &amp; Hardware Project · By Aaron Joseph Electronics
+                <div>
+                  <h3 className="font-serif text-2xl font-bold text-[#1F2328] tracking-tight">
+                    {card.title}
+                  </h3>
+                  <p className="text-xs font-medium text-slate-500 mt-1">
+                    {card.subtitle}
+                  </p>
+                </div>
+
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  {card.description}
                 </p>
+
+                <ul className="space-y-1.5 text-xs text-slate-700 pt-1">
+                  {card.highlights.map((item) => (
+                    <li key={item} className="flex items-start gap-2">
+                      <span aria-hidden="true" className="text-[#075985] font-bold mt-px">·</span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
-              <p className="text-sm text-slate-600 leading-relaxed">
-                The original dual NodeMCU-32S St. Joseph ESP app with the V/A/W bench supply console, 4×4 keypad, joystick, 1.8" ST7735 TFT simulator, built-in apps &amp; games, and full wiring guide.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 pt-4 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => onNavigate('st-joseph-esp')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors"
-              >
-                <span>Open Original App</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <StandaloneAppInstallButton
-                app="esp"
-                onOpenAppPage={() => onNavigate('st-joseph-esp')}
-              />
-            </div>
-          </article>
-
-          {/* St. Joseph LED Standalone App */}
-          <article className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-6 shadow-sm hover:border-[#075985]/40 transition-colors">
-            <div className="space-y-4">
-              <div className="flex items-start justify-between gap-4">
-                <StandaloneAppIcon app="led" size="md" />
-                <span className="text-xs font-semibold text-[#075985] tracking-wide uppercase">
-                  Standalone App
-                </span>
+              <div className="flex flex-wrap items-center gap-2.5 pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => onNavigate(card.view)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <span>Open App</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <StandaloneAppInstallButton
+                  app={card.key}
+                  onOpenAppPage={() => onNavigate(card.view)}
+                />
               </div>
-
-              <div>
-                <h3 className="text-2xl font-bold text-[#1F2328] tracking-tight">St. Joseph LED</h3>
-                <p className="text-xs font-medium text-slate-500 mt-1">
-                  By Aaron Joseph Electronics · Also built into the AJE App &amp; Website
-                </p>
-              </div>
-
-              <p className="text-sm text-slate-600 leading-relaxed">
-                Dedicated phone-first LED strip controller app solving WLED pain points with real hardware photos, pre-flash wiring tests, external 5V safety alerts, USB/OTA upload, Bluetooth remote, and Pattern Maker.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 pt-4 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => onNavigate('st-joseph-led')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors"
-              >
-                <span>Open App</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <StandaloneAppInstallButton
-                app="led"
-                onOpenAppPage={() => onNavigate('st-joseph-led')}
-              />
-            </div>
-          </article>
+            </article>
+          ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-1 text-xs text-slate-600">
-          <span className="inline-flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3.5 py-2">
-            <AjeLogo className="w-7 h-4 text-[#075985]" strokeWidth={11} />
-            <span className="font-semibold text-slate-900">Aaron Joseph Electronics</span>
-          </span>
-          <span>Use St. Joseph ESP and St. Joseph LED standalone, or right here inside the main website &amp; app.</span>
+        <div className="flex flex-col items-center pt-1">
+          <ChromeInstallFallbackButton
+            defaultApp="esp"
+            allowSwitchApp
+            variant="inline"
+            className="flex flex-col items-center"
+          />
         </div>
       </div>
     </section>

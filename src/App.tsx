@@ -7,6 +7,10 @@ import { SerialHubSection } from './components/SerialHubSection';
 import { NewsSection } from './components/NewsSection';
 import { ElectronicsLabSection } from './components/ElectronicsLabSection';
 import { PartFinderSection } from './components/PartFinderSection';
+import { BoardPinoutSection } from './components/BoardPinoutSection';
+import { BenchToolsSection } from './components/BenchToolsSection';
+import { BeginnerGuideSection } from './components/BeginnerGuideSection';
+import { ProWorkbenchSection } from './components/ProWorkbenchSection';
 import { ExampleCodesSection } from './components/ExampleCodesSection';
 import { CompilersSection } from './components/CompilersSection';
 import { UploadCodeSection } from './components/UploadCodeSection';
@@ -22,6 +26,8 @@ import { StJosephAppDemoPage } from './components/StJosephAppDemoPage';
 import { StJosephLedDemoPage } from './components/StJosephLedDemoPage';
 import { WeatherStationPage } from './components/WeatherStationPage';
 import { Footer } from './components/Footer';
+import { TrustInfoModal, TrustTab } from './components/TrustInfoModal';
+import { ModePickerModal } from './components/ModePickerModal';
 import { InstallStatusBanner, OfflineIndicator, usePWAInstall } from './hooks/usePWAInstall';
 
 function viewFromLocation(): AppView {
@@ -38,7 +44,14 @@ function viewFromLocation(): AppView {
 
 export default function App() {
   const [view, setView] = useState<AppView>(() => viewFromLocation());
+  const [trustModalOpen, setTrustModalOpen] = useState(false);
+  const [trustTab, setTrustTab] = useState<TrustTab>('privacy');
   const { installPhase, resetInstallStatus } = usePWAInstall();
+
+  const openTrustTab = (tab: TrustTab) => {
+    setTrustTab(tab);
+    setTrustModalOpen(true);
+  };
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -260,6 +273,10 @@ export default function App() {
             <SerialHubSection />
             <ElectronicsLabSection />
             <PartFinderSection />
+            <BoardPinoutSection />
+            <BenchToolsSection />
+            <BeginnerGuideSection />
+            <ProWorkbenchSection />
             <ExampleCodesSection />
             <CompilersSection />
             <UploadCodeSection />
@@ -314,16 +331,45 @@ export default function App() {
               />
               <span>{view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}</span>
             </span>
-            <a
-              href={ajeWebsiteUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 font-semibold text-[#075985] hover:text-[#0C4A6E] transition-colors"
-            >
-              <span>aaron-joseph-electronics.onrender.com</span>
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            </a>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => openTrustTab('privacy')}
+                className="hover:text-[#075985] font-medium transition-colors"
+              >
+                Privacy
+              </button>
+              <button
+                type="button"
+                onClick={() => openTrustTab('safety')}
+                className="hover:text-[#075985] font-medium transition-colors"
+              >
+                Safety
+              </button>
+              <button
+                type="button"
+                onClick={() => openTrustTab('contact')}
+                className="hover:text-[#075985] font-medium transition-colors"
+              >
+                Contact
+              </button>
+              <a
+                href={ajeWebsiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 font-semibold text-[#075985] hover:text-[#0C4A6E] transition-colors"
+              >
+                <span>aaron-joseph-electronics.onrender.com</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </a>
+            </div>
           </div>
+          <TrustInfoModal
+            open={trustModalOpen}
+            activeTab={trustTab}
+            onTabChange={setTrustTab}
+            onClose={() => setTrustModalOpen(false)}
+          />
         </footer>
       ) : (
         <Footer onNavigate={navigate} />
@@ -340,6 +386,7 @@ export default function App() {
         onDismiss={resetInstallStatus}
       />
       <OfflineIndicator />
+      <ModePickerModal allowAutoOpen={!isIndependentApp} />
     </div>
   );
 }

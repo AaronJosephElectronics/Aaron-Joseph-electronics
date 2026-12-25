@@ -11,17 +11,23 @@ import {
   calculatePowerFromIR,
   calculatePowerFromVR,
   calculateRcTimeConstant,
+  calculateResistanceFromPI,
+  calculateResistanceFromVP,
   calculateVoltageDivider,
   calculateVoltageFromIR,
   calculateVoltageFromPI,
   formatResistance,
+  nearestE24Up,
+  recommendResistorWattage,
 } from '../utils/electronicsCalculators';
 import { useLanguage } from '../context/LanguageContext';
+import { useExperienceMode } from '../context/ExperienceModeContext';
 import { UnitConverterPanel } from './UnitConverterPanel';
 
 type CalcTab =
   | 'voltage'
   | 'current'
+  | 'ohms'
   | 'watts'
   | 'converter'
   | 'timer555'
@@ -31,11 +37,16 @@ type CalcTab =
 
 export const ElectronicsLabSection: React.FC = () => {
   const { t } = useLanguage();
+  const { isBeginner } = useExperienceMode();
   const [activeTool, setActiveTool] = useState<CalcTab>('voltage');
+  const [showAdvancedInBeginner, setShowAdvancedInBeginner] = useState(false);
+
+  const ADVANCED_TABS: CalcTab[] = ['converter', 'timer555', 'divider', 'lc'];
 
   const tabItems: { id: CalcTab; label: string }[] = [
     { id: 'voltage', label: t.calculators.tabs.voltage },
     { id: 'current', label: t.calculators.tabs.current },
+    { id: 'ohms', label: 'Ohm Finder (Ω)' },
     { id: 'watts', label: t.calculators.tabs.watts },
     { id: 'converter', label: t.calculators.tabs.converter },
     { id: 'timer555', label: t.calculators.tabs.timer555 },
@@ -43,6 +54,11 @@ export const ElectronicsLabSection: React.FC = () => {
     { id: 'lc', label: t.calculators.tabs.lc },
     { id: 'rc_led', label: t.calculators.tabs.rc_led },
   ];
+
+  const visibleTabs =
+    isBeginner && !showAdvancedInBeginner
+      ? tabItems.filter((tab) => !ADVANCED_TABS.includes(tab.id))
+      : tabItems;
 
   // Voltage calculator state
   const [voltMode, setVoltMode] = useState<'ir' | 'pi'>('ir');
@@ -55,6 +71,13 @@ export const ElectronicsLabSection: React.FC = () => {
   const [cVoltageIn, setCVoltageIn] = useState(12);
   const [cResistanceIn, setCResistanceIn] = useState(10);
   const [cPowerIn, setCPowerIn] = useState(36);
+
+  // Ohm Finder (Resistance) calculator state
+  const [ohmMode, setOhmMode] = useState<'vi' | 'vp' | 'pi'>('vi');
+  const [rVoltageIn, setRVoltageIn] = useState(5);
+  const [rCurrentIn, setRCurrentIn] = useState(20);
+  const [rCurrentUnit, setRCurrentUnit] = useState<'mA' | 'A'>('mA');
+  const [rPowerIn, setRPowerIn] = useState(0.5);
 
   // Watt / Power calculator state
   const [wattMode, setWattMode] = useState<'vi' | 'ir' | 'vr'>('vi');
@@ -100,6 +123,13 @@ export const ElectronicsLabSection: React.FC = () => {
     if (currMode === 'pv') return calculateCurrentFromPV(cPowerIn, cVoltageIn);
     return calculateCurrentFromPR(cPowerIn, cResistanceIn);
   }, [currMode, cVoltageIn, cResistanceIn, cPowerIn]);
+
+  const ohmResult = useMemo(() => {
+    const amps = rCurrentUnit === 'mA' ? rCurrentIn / 1000 : rCurrentIn;
+    if (ohmMode === 'vi') return calculateOhmsLawFromVI(rVoltageIn, amps);
+    if (ohmMode === 'vp') return calculateResistanceFromVP(rVoltageIn, rPowerIn);
+    return calculateResistanceFromPI(rPowerIn, amps);
+  }, [ohmMode, rVoltageIn, rCurrentIn, rCurrentUnit, rPowerIn]);
 
   const powerResult = useMemo(() => {
     if (wattMode === 'vi') return calculateOhmsLawFromVI(wVoltageIn, wCurrentIn);
@@ -161,7 +191,7 @@ export const ElectronicsLabSection: React.FC = () => {
             role="tablist"
             aria-label="Electronics calculators"
           >
-            {tabItems.map((tab) => {
+            {visibleTabs.map((tab) => {
               const selected = activeTool === tab.id;
               return (
                 <button
@@ -180,6 +210,20 @@ export const ElectronicsLabSection: React.FC = () => {
                 </button>
               );
             })}
+            {isBeginner && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (showAdvancedInBeginner && ADVANCED_TABS.includes(activeTool)) {
+                    setActiveTool('ohms');
+                  }
+                  setShowAdvancedInBeginner((prev) => !prev);
+                }}
+                className="px-3 py-2 text-xs font-semibold rounded-lg text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
+              >
+                {showAdvancedInBeginner ? 'Hide advanced' : 'Show advanced (4)'}
+              </button>
+            )}
             <a
               href="#part-finders"
               className="ml-auto px-3.5 py-2 text-xs font-semibold rounded-lg text-[#075985] bg-[#F0F9FF] hover:bg-[#E0F2FE] border border-sky-200 transition-colors whitespace-nowrap shrink-0"
@@ -187,6 +231,11 @@ export const ElectronicsLabSection: React.FC = () => {
               Part Finders ↓
             </a>
           </div>
+          {isBeginner && (
+            <p className="text-xs text-slate-600 px-1">
+              <strong className="text-[#075985]">Beginner tip:</strong> Use <strong>Ohm Finder (Ω)</strong> to find what resistor value you need, and <strong>RC &amp; LED</strong> to protect an LED safely.
+            </p>
+          )}
         </div>
 
         {/* UNIT CONVERTER (ALL SI & ELECTRONICS) */}
@@ -417,6 +466,146 @@ export const ElectronicsLabSection: React.FC = () => {
                   <p className="text-xs text-slate-500">Circuit Power</p>
                   <p className="text-xl font-semibold text-slate-900 mt-1">
                     {currentResult.valid ? `${currentResult.power} W` : '—'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 2.5. OHM FINDER (RESISTANCE CALCULATOR) */}
+        {activeTool === 'ohms' && (
+          <div className="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOhmMode('vi')}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+                    ohmMode === 'vi'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  R = V / I (Voltage + Current)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOhmMode('vp')}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+                    ohmMode === 'vp'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  R = V² / P (Voltage + Watts)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOhmMode('pi')}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+                    ohmMode === 'pi'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  R = P / I² (Watts + Current)
+                </button>
+              </div>
+              <span className="text-xs text-slate-500">
+                {ohmMode === 'vi' ? 'Formula: R = V ÷ I' : ohmMode === 'vp' ? 'Formula: R = V² ÷ P' : 'Formula: R = P ÷ I²'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+              <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {ohmMode !== 'pi' && (
+                  <div>
+                    <label htmlFor="oc-v" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Voltage V (Volts)
+                    </label>
+                    <input
+                      id="oc-v"
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={rVoltageIn}
+                      onChange={(e) => setRVoltageIn(Number.parseFloat(e.target.value) || 0)}
+                      className="w-full px-3 py-2.5 text-sm font-mono rounded-lg border border-slate-300"
+                    />
+                  </div>
+                )}
+                {ohmMode !== 'vp' && (
+                  <div>
+                    <label htmlFor="oc-i" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Current I ({rCurrentUnit})
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        id="oc-i"
+                        type="number"
+                        min={0.001}
+                        step="any"
+                        value={rCurrentIn}
+                        onChange={(e) => setRCurrentIn(Number.parseFloat(e.target.value) || 0)}
+                        className="w-full min-w-0 px-3 py-2.5 text-sm font-mono rounded-lg border border-slate-300"
+                      />
+                      <select
+                        value={rCurrentUnit}
+                        onChange={(e) => setRCurrentUnit(e.target.value as 'mA' | 'A')}
+                        aria-label="Current unit"
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-slate-800"
+                      >
+                        <option value="mA">mA</option>
+                        <option value="A">A</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+                {ohmMode !== 'vi' && (
+                  <div>
+                    <label htmlFor="oc-p" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Power P (Watts)
+                    </label>
+                    <input
+                      id="oc-p"
+                      type="number"
+                      min={0.001}
+                      step="any"
+                      value={rPowerIn}
+                      onChange={(e) => setRPowerIn(Number.parseFloat(e.target.value) || 0)}
+                      className="w-full px-3 py-2.5 text-sm font-mono rounded-lg border border-slate-300"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-4 p-5 rounded-xl bg-[#F6F7F9] border border-slate-200">
+                <div>
+                  <p className="text-xs text-slate-500">Exact Resistance</p>
+                  <p
+                    className="text-2xl font-bold font-mono text-[#075985] mt-1 tabular-nums"
+                    data-testid="calc-ohm-output"
+                  >
+                    {ohmResult.valid ? formatResistance(ohmResult.resistance) : '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">Nearest E24</p>
+                  <p className="text-lg font-semibold font-mono text-slate-900 mt-1 tabular-nums">
+                    {ohmResult.valid ? formatResistance(nearestE24Up(ohmResult.resistance)) : '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">Power Heat</p>
+                  <p className="text-lg font-semibold font-mono text-slate-900 mt-1 tabular-nums">
+                    {ohmResult.valid ? `${ohmResult.power} W` : '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">Safe Rating</p>
+                  <p className="text-sm font-semibold text-slate-900 mt-1.5">
+                    {ohmResult.valid ? recommendResistorWattage(ohmResult.power) : '—'}
                   </p>
                 </div>
               </div>

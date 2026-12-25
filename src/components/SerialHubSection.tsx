@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Bluetooth,
   Check,
   Copy,
@@ -12,6 +13,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { HubTransport, LineEnding, useSerialHub } from '../context/SerialHubContext';
+import { SerialGraphPlotter } from './SerialGraphPlotter';
 
 const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 const QUICK_COMMANDS = ['PING', 'STATUS', 'ON', 'OFF', 'HELP'];
@@ -57,6 +59,7 @@ export const SerialHubSection: React.FC = () => {
   const [showTimestamps, setShowTimestamps] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const [copiedLog, setCopiedLog] = useState(false);
+  const [rightPanelTab, setRightPanelTab] = useState<'monitor' | 'plotter'>('monitor');
   const logContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -436,97 +439,128 @@ export const SerialHubSection: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Shared Serial Monitor */}
+          {/* Right: Shared Serial Monitor & Live Graph Plotter */}
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
-            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Terminal className="w-4 h-4 text-[#075985]" aria-hidden="true" />
-                <h3 className="text-sm font-bold text-[#1F2328]">Serial Monitor</h3>
-                <span className="text-xs text-slate-500">({logs.length} lines)</span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showTimestamps}
-                    onChange={(e) => setShowTimestamps(e.target.checked)}
-                    className="rounded border-slate-300 text-[#075985] focus:ring-[#075985]"
-                  />
-                  <span>Time</span>
-                </label>
-
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoScroll}
-                    onChange={(e) => setAutoScroll(e.target.checked)}
-                    className="rounded border-slate-300 text-[#075985] focus:ring-[#075985]"
-                  />
-                  <span>Auto-scroll</span>
-                </label>
-
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg" role="tablist" aria-label="Serial output view">
                 <button
                   type="button"
-                  onClick={() => void handleCopyLog()}
-                  disabled={logs.length === 0}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 rounded-md"
+                  role="tab"
+                  aria-selected={rightPanelTab === 'monitor'}
+                  onClick={() => setRightPanelTab('monitor')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                    rightPanelTab === 'monitor'
+                      ? 'bg-white text-[#1F2328] shadow-xs'
+                      : 'text-slate-600 hover:text-[#1F2328]'
+                  }`}
                 >
-                  {copiedLog ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedLog ? 'Copied' : 'Copy'}</span>
+                  <Terminal className="w-3.5 h-3.5 text-[#075985]" aria-hidden="true" />
+                  <span>Monitor</span>
+                  <span className="text-[11px] font-normal text-slate-500">({logs.length})</span>
                 </button>
-
                 <button
                   type="button"
-                  onClick={handleDownloadLog}
-                  disabled={logs.length === 0}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 rounded-md"
+                  role="tab"
+                  aria-selected={rightPanelTab === 'plotter'}
+                  onClick={() => setRightPanelTab('plotter')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                    rightPanelTab === 'plotter'
+                      ? 'bg-white text-[#1F2328] shadow-xs'
+                      : 'text-slate-600 hover:text-[#1F2328]'
+                  }`}
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Save .txt</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={clearLogs}
-                  disabled={logs.length === 0}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 rounded-md"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear</span>
+                  <Activity className="w-3.5 h-3.5 text-[#075985]" aria-hidden="true" />
+                  <span>Graph Plotter</span>
                 </button>
               </div>
-            </div>
 
-            {/* Log area */}
-            <div
-              ref={logContainerRef}
-              className="h-[290px] overflow-y-auto bg-[#1F2328] text-slate-100 p-4 text-xs leading-relaxed space-y-1"
-            >
-              {logs.length === 0 ? (
-                <p className="text-slate-400">
-                  No messages yet. Connect a board using USB, BLE, or Wi-Fi on the left, then send a command or push a headline from the News section.
-                </p>
-              ) : (
-                logs.map((entry) => {
-                  const dirColor =
-                    entry.direction === 'tx'
-                      ? 'text-sky-300'
-                      : entry.direction === 'rx'
-                        ? 'text-emerald-300'
-                        : 'text-amber-300';
-                  return (
-                    <div key={entry.id} className="break-words whitespace-pre-wrap">
-                      {showTimestamps && <span className="text-slate-500 mr-2">{entry.time}</span>}
-                      <span className={`font-semibold mr-2 ${dirColor}`}>
-                        [{entry.transport.toUpperCase()} {entry.direction.toUpperCase()}]
-                      </span>
-                      <span>{entry.text}</span>
-                    </div>
-                  );
-                })
+              {rightPanelTab === 'monitor' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showTimestamps}
+                      onChange={(e) => setShowTimestamps(e.target.checked)}
+                      className="rounded border-slate-300 text-[#075985] focus:ring-[#075985]"
+                    />
+                    <span>Time</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoScroll}
+                      onChange={(e) => setAutoScroll(e.target.checked)}
+                      className="rounded border-slate-300 text-[#075985] focus:ring-[#075985]"
+                    />
+                    <span>Auto-scroll</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyLog()}
+                    disabled={logs.length === 0}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 rounded-md"
+                  >
+                    {copiedLog ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedLog ? 'Copied' : 'Copy'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadLog}
+                    disabled={logs.length === 0}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 rounded-md"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Save .txt</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={clearLogs}
+                    disabled={logs.length === 0}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 rounded-md"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                </div>
               )}
             </div>
+
+            {rightPanelTab === 'plotter' ? (
+              <SerialGraphPlotter logs={logs} />
+            ) : (
+              <div
+                ref={logContainerRef}
+                className="h-[290px] overflow-y-auto bg-[#1F2328] text-slate-100 p-4 text-xs leading-relaxed space-y-1 font-mono"
+              >
+                {logs.length === 0 ? (
+                  <p className="text-slate-400 font-sans">
+                    No messages yet. Connect a board using USB, BLE, or Wi-Fi on the left, then send a command or switch to Graph Plotter to chart numeric sensor data.
+                  </p>
+                ) : (
+                  logs.map((entry) => {
+                    const dirColor =
+                      entry.direction === 'tx'
+                        ? 'text-sky-300'
+                        : entry.direction === 'rx'
+                          ? 'text-emerald-300'
+                          : 'text-amber-300';
+                    return (
+                      <div key={entry.id} className="break-words whitespace-pre-wrap">
+                        {showTimestamps && <span className="text-slate-500 mr-2">{entry.time}</span>}
+                        <span className={`font-semibold mr-2 ${dirColor}`}>
+                          [{entry.transport.toUpperCase()} {entry.direction.toUpperCase()}]
+                        </span>
+                        <span>{entry.text}</span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
 
             {/* Quick commands + TX input */}
             <div className="p-4 bg-white border-t border-slate-200 space-y-3">
