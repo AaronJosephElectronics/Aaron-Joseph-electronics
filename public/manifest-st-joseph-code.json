@@ -2,7 +2,7 @@
   "id": "/st-joseph-code",
   "name": "St. Joseph Code",
   "short_name": "St. Joseph Code",
-  "description": "St. Joseph Code standalone coding app by Aaron Joseph Electronics — zero ads, unlimited sketches, safety checks & USB upload.",
+  "description": "St. Joseph Code standalone coding app by Aaron Joseph Electronics — zero ads, unlimited sketches, safety checks, USB OTG & Wi-Fi OTA upload.",
   "theme_color": "#FFFFFF",
   "background_color": "#FFFFFF",
   "display": "standalone",
@@ -12,19 +12,19 @@
   "scope": "/st-joseph-code",
   "icons": [
     {
-      "src": "/st-joseph-esp-192.png",
+      "src": "/st-joseph-code-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/st-joseph-esp-512.png",
+      "src": "/st-joseph-code-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/st-joseph-esp-maskable-512.png",
+      "src": "/st-joseph-code-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

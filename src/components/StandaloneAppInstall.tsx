@@ -36,7 +36,7 @@ export const STANDALONE_APP_META: Record<
     path: '/st-joseph-code',
     view: 'st-joseph-code',
     manifestPath: '/manifest-st-joseph-code.json',
-    icon512: '/st-joseph-esp-512.png',
+    icon512: '/st-joseph-code-512.png',
   },
 };
 

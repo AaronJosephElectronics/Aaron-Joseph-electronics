@@ -920,11 +920,13 @@ export const StJosephCodePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
+            <StandaloneAppInstallButton app="code" isActiveRoute className="shrink-0" />
+
             <button
               type="button"
               onClick={() => setSafetyModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 codeSecurity.riskLevel === 'safe'
                   ? 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
                   : 'text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300'
@@ -944,7 +946,7 @@ export const StJosephCodePage: React.FC = () => {
                 type="button"
                 onClick={() => setMoreOpen((p) => !p)}
                 aria-expanded={moreOpen}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1F2328] bg-[#F8FAFC] hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1F2328] bg-[#F8FAFC] hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <MoreHorizontal className="w-4 h-4 text-[#075985]" aria-hidden="true" />
                 <span>More Tools</span>
@@ -1028,8 +1030,6 @@ export const StJosephCodePage: React.FC = () => {
               onChange={(e) => void handleImportBackupJson(e)}
               className="hidden"
             />
-
-            <StandaloneAppInstallButton app="code" isActiveRoute className="shrink-0" />
           </div>
         </div>
       </div>

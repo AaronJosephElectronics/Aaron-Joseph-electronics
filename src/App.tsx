@@ -103,8 +103,8 @@ export default function App() {
           : view === 'st-joseph-code'
             ? {
                 manifest: '/manifest-st-joseph-code.json',
-                appleIcon: '/st-joseph-esp-apple.png',
-                icon: '/st-joseph-esp-192.png',
+                appleIcon: '/st-joseph-code-apple.png',
+                icon: '/st-joseph-code-192.png',
                 title: 'St. Joseph Code — Aaron Joseph Electronics',
                 appTitle: 'St. Joseph Code',
               }

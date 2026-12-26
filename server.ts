@@ -709,12 +709,12 @@ async function startServer() {
     },
     '/st-joseph-code': {
       manifest: '/manifest-st-joseph-code.json',
-      appleIcon: '/st-joseph-esp-apple.png',
-      icon: '/st-joseph-esp-192.png',
-      socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-esp-512.png',
+      appleIcon: '/st-joseph-code-apple.png',
+      icon: '/st-joseph-code-192.png',
+      socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-code-512.png',
       title: 'St. Joseph Code — Aaron Joseph Electronics',
       description:
-        'St. Joseph Code by Aaron Joseph Electronics: zero-ad, unlimited Arduino & ESP32 coding app with hardware pin safety checks, USB OTG upload, .bin flasher, and Serial Monitor.',
+        'St. Joseph Code by Aaron Joseph Electronics: zero-ad, unlimited Arduino & ESP32 coding app with hardware pin safety checks, USB OTG & Wi-Fi OTA upload, .bin flasher, and Serial Monitor.',
       appTitle: 'St. Joseph Code',
     },
   };

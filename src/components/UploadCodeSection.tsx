@@ -25,6 +25,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { LightCodeEditor } from './LightCodeEditor';
+import { StandaloneAppInstallButton } from './StandaloneAppInstall';
 import { useExperienceMode } from '../context/ExperienceModeContext';
 import { useSerialHub } from '../context/SerialHubContext';
 import { useToolFinder, useToolTabSync } from '../context/ToolFinderContext';
@@ -538,6 +539,7 @@ export const UploadCodeSection: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+            <StandaloneAppInstallButton app="code" className="shrink-0" />
             {isPro ? (
               <div className="relative" ref={moreMenuRef}>
                 <button
