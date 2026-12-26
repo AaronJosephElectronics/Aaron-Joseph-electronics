@@ -811,6 +811,32 @@ async function startServer() {
     res.sendFile(filePath);
   });
 
+  app.get('/manifest.webmanifest', (_req, res) => {
+    const distManifest = path.resolve(__dirname, 'dist', 'manifest.webmanifest');
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    if (fs.existsSync(distManifest)) {
+      res.sendFile(distManifest);
+      return;
+    }
+    res.json({
+      id: '/',
+      name: 'Aaron Joseph Electronics',
+      short_name: 'Aaron Joseph Electronics',
+      description:
+        'Aaron Joseph Electronics — USB, BLE & Wi-Fi Serial Hubs, electronics calculators, part finders, live Weather Station & News, example codes, and standalone apps St. Joseph ESP, St. Joseph LED & St. Joseph Code.',
+      theme_color: '#FFFFFF',
+      background_color: '#FFFFFF',
+      display: 'standalone',
+      start_url: '/',
+      scope: '/',
+      icons: [
+        { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ],
+    });
+  });
+
   app.get('/robots.txt', (_req, res) => {
     const filePath = isProduction
       ? path.resolve(__dirname, 'dist', 'robots.txt')
@@ -828,6 +854,11 @@ async function startServer() {
   });
 
   if (!isProduction) {
+    app.get('/sw.js', (_req, res) => {
+      // Prevent SPA fallback from returning index.html with text/html MIME type for /sw.js in dev.
+      res.status(404).setHeader('Content-Type', 'text/plain; charset=utf-8').end('Service worker is built in production.');
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {

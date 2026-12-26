@@ -55,16 +55,6 @@ interface SamplePoint {
   humidityPct: number;
 }
 
-interface WeatherApiResponse {
-  cityLabel: string;
-  provider: string;
-  updatedAt: string;
-  conditionText: string;
-  readings: WeatherReadings;
-  history: SamplePoint[];
-  error?: string;
-}
-
 const ModulePhoto: React.FC<{ src: string; alt: string; title: string }> = ({ src, alt, title }) => {
   const [failed, setFailed] = useState(false);
 

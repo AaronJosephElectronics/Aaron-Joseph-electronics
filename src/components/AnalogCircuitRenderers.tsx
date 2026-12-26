@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   CircuitComponent,
-  LED_FORWARD_VOLTS,
   ResolvedPinPosition,
   SolvedComponentMetrics,
   getDefaultVoltageForSource,

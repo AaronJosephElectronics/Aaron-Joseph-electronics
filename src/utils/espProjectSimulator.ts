@@ -206,16 +206,6 @@ for (let y = 16; y < 92; y++) {
   }
 }
 
-function hsh(k: number): number {
-  let v = k >>> 0;
-  v ^= v << 13;
-  v >>>= 0;
-  v ^= v >>> 17;
-  v ^= v << 5;
-  v = Math.imul(v >>> 0, 2654435761) >>> 0;
-  return (v ^ (v >>> 15)) >>> 0;
-}
-
 export interface EspJoystickInput {
   x: number; // -1 (left) to +1 (right)
   y: number; // -1 (up) to +1 (down)
