@@ -9,7 +9,14 @@ import { ElectronicsLabSection } from './components/ElectronicsLabSection';
 import { PartFinderSection } from './components/PartFinderSection';
 import { BoardPinoutSection } from './components/BoardPinoutSection';
 import { BenchToolsSection } from './components/BenchToolsSection';
+import { PowerBatteriesSection } from './components/PowerBatteriesSection';
+import { PassivesTimingSection } from './components/PassivesTimingSection';
+import { FirmwareMcuSection } from './components/FirmwareMcuSection';
+import { RfPcbSection } from './components/RfPcbSection';
+import { InteractiveBenchSection } from './components/InteractiveBenchSection';
 import { BeginnerGuideSection } from './components/BeginnerGuideSection';
+import { BeginnerMediaMotorsSection } from './components/BeginnerMediaMotorsSection';
+import { BeginnerHelpersSection } from './components/BeginnerHelpersSection';
 import { ProWorkbenchSection } from './components/ProWorkbenchSection';
 import { ExampleCodesSection } from './components/ExampleCodesSection';
 import { CompilersSection } from './components/CompilersSection';
@@ -276,7 +283,14 @@ export default function App() {
             <BoardPinoutSection />
             <BenchToolsSection />
             <BeginnerGuideSection />
+            <BeginnerMediaMotorsSection />
             <ProWorkbenchSection />
+            <PowerBatteriesSection />
+            <PassivesTimingSection />
+            <FirmwareMcuSection />
+            <RfPcbSection />
+            <InteractiveBenchSection />
+            <BeginnerHelpersSection />
             <ExampleCodesSection />
             <CompilersSection />
             <UploadCodeSection />

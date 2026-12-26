@@ -19,7 +19,14 @@ const TOOL_LINKS = [
   { href: '#pinouts', label: 'Board Pinouts', detail: 'ESP32, S3, NodeMCU, Uno & Pico' },
   { href: '#bench-tools', label: 'Ohm, LED & Power Tools', detail: "Ohm's law, LED, AWG, fuse & BOM" },
   { href: '#beginner-guide', label: 'Beginner Guides', detail: 'Starter builds, errors, meter & safety' },
+  { href: '#leds-motors-tools', label: 'LEDs, Audio & Motors', detail: 'Easy RGB, buzzer, servo & relay helpers' },
   { href: '#pro-tools', label: 'Pro Engineering Lab', detail: 'Thermal, CRC, I²C, ADC, Flash & Op-Amp' },
+  { href: '#power-tools', label: 'Power & Charging', detail: 'Solar, LiPo, LM317, Buck, Zener & USB' },
+  { href: '#passives-tools', label: 'Passives & Timing', detail: 'RC/RLC, snubber, NTC, LDR & coils' },
+  { href: '#firmware-tools', label: 'MCU & Firmware', detail: 'ESP32 PWM, sleep, OLED bitmap, UART & IEEE754' },
+  { href: '#rf-pcb-tools', label: 'RF, Antennas & PCB', detail: 'Trace width, via current, 50Ω Z₀, antenna & link' },
+  { href: '#interactive-bench', label: 'Interactive Bench', detail: 'Signal gen, PWM/SPI scope, reflow timer, stock & caps' },
+  { href: '#beginner-helpers', label: 'Wiring & Setup Helpers', detail: 'Breadboard map, pull-up, polarity, logic & smoke test' },
   { href: '#codes', label: 'Example Codes', detail: 'Starter Arduino & ESP32 sketches' },
   { href: '#compilers', label: 'Compilers', detail: 'Quick board & IDE references' },
   { href: '#uploader', label: 'Upload & Flasher', detail: 'Flash firmware over USB' },
@@ -42,8 +49,19 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
   const { mode, setMode, showOpeningScreen, setShowOpeningScreen, openModePicker } = useExperienceMode();
 
   const visibleToolLinks = TOOL_LINKS.filter((item) => {
-    if (mode === 'beginner' && item.href === '#pro-tools') return false;
-    if (mode === 'pro' && item.href === '#beginner-guide') return false;
+    if (
+      mode === 'beginner' &&
+      (item.href === '#pro-tools' ||
+        item.href === '#power-tools' ||
+        item.href === '#passives-tools' ||
+        item.href === '#firmware-tools' ||
+        item.href === '#rf-pcb-tools')
+    ) {
+      return false;
+    }
+    if (mode === 'pro' && (item.href === '#beginner-guide' || item.href === '#leds-motors-tools' || item.href === '#beginner-helpers')) {
+      return false;
+    }
     return true;
   });
 
