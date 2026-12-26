@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolTabSync } from '../context/ToolFinderContext';
 import { formatOhms } from './proToolsMath';
 import {
   calcAirCoreCoil,
@@ -70,6 +71,7 @@ function num(raw: string, fallback: number): number {
 export const PassivesTimingSection: React.FC = () => {
   const { isBeginner } = useExperienceMode();
   const [activeId, setActiveId] = useState<PassiveToolId>('rcrlc');
+  useToolTabSync('passives-tools', setActiveId);
   const [filter, setFilter] = useState('');
 
   const filteredTools = useMemo(() => {

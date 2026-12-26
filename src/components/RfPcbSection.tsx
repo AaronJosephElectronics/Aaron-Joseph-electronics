@@ -14,6 +14,7 @@ import {
   Waves,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolTabSync } from '../context/ToolFinderContext';
 import {
   calcAntennaLengths,
   calcLcRfFilter,
@@ -59,6 +60,7 @@ function num(raw: string, fallback: number): number {
 export const RfPcbSection: React.FC = () => {
   const { isBeginner } = useExperienceMode();
   const [activeId, setActiveId] = useState<RfToolId>('pcbtrace');
+  useToolTabSync('rf-pcb-tools', setActiveId);
   const [filter, setFilter] = useState('');
 
   const filteredTools = useMemo(() => {

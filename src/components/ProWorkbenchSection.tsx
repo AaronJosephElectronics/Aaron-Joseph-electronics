@@ -12,6 +12,7 @@ import {
   Waves,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolTabSync } from '../context/ToolFinderContext';
 import {
   crc16Modbus,
   crc8Maxim,
@@ -94,6 +95,7 @@ function buildPartitions(flashMb: 4 | 8 | 16, layout: 'default_ota' | 'huge_app'
 export const ProWorkbenchSection: React.FC = () => {
   const { isBeginner } = useExperienceMode();
   const [activeTab, setActiveTab] = useState<ProTab>('series');
+  useToolTabSync('pro-tools', setActiveTab);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const copyText = async (id: string, text: string) => {

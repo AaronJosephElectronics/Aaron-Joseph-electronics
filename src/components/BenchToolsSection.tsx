@@ -15,6 +15,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolTabSync } from '../context/ToolFinderContext';
+import { getResistorKitSnap } from './proToolsMath';
 
 type BenchToolTab = 'ohm' | 'led' | 'wire' | 'battery' | 'faults' | 'bom';
 
@@ -295,6 +297,7 @@ const LED_COLOR_PRESETS = [
 export const BenchToolsSection: React.FC = () => {
   const { isBeginner } = useExperienceMode();
   const [activeTab, setActiveTab] = useState<BenchToolTab>('ohm');
+  useToolTabSync('bench-tools', setActiveTab);
   const [showPcbInBeginner, setShowPcbInBeginner] = useState(false);
 
   // Ohm's Law Calculator (enter any 2) state
@@ -928,6 +931,14 @@ export const BenchToolsSection: React.FC = () => {
                         {ohmCalc.valid ? suggestWattRating(ohmCalc.p) : '—'}
                       </span>
                     </p>
+                    {ohmCalc.valid && getResistorKitSnap(ohmCalc.r) && (
+                      <p className="text-slate-600">
+                        <strong className="text-[#1F2328]">Kit standard:</strong>{' '}
+                        <span className="font-mono text-slate-800">
+                          E12 {getResistorKitSnap(ohmCalc.r)!.e12Label} · E24 {getResistorKitSnap(ohmCalc.r)!.e24Label}
+                        </span>
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1293,6 +1304,9 @@ export const BenchToolsSection: React.FC = () => {
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F8FAFC] border border-slate-200 px-4 py-3 text-xs text-slate-600">
                           <span className="font-mono">
                             R = ({singleVs} − {singleLedCalc.totalVf.toFixed(1)}) ÷ {singleIfMa}mA
+                            {getResistorKitSnap(singleLedCalc.exactOhms)
+                              ? ` · Kit E12: ${getResistorKitSnap(singleLedCalc.exactOhms)!.e12Label}`
+                              : ''}
                           </span>
                           <button
                             type="button"

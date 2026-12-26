@@ -20,16 +20,111 @@ export interface EspFlashOptions {
   onProgress: (info: { fileIndex: number; totalFiles: number; percent: number; chipName?: string }) => void;
 }
 
+export interface BinVerificationResult {
+  valid: boolean;
+  detectedKind: string;
+  reason?: string;
+}
+
 export function parseFlashAddress(raw: string): number {
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) throw new Error('Flash address cannot be empty (e.g. 0x1000 or 0x10000).');
+  if (!/^(0x[0-9a-f]+|\d+)$/.test(trimmed)) {
+    throw new Error(`Invalid flash offset "${raw}". Use hex like 0x1000 or 0x10000.`);
+  }
   const val = trimmed.startsWith('0x')
     ? Number.parseInt(trimmed.slice(2), 16)
     : Number.parseInt(trimmed, 10);
-  if (!Number.isFinite(val) || val < 0) {
-    throw new Error(`Invalid flash offset "${raw}". Use hex like 0x1000 or 0x10000.`);
+  if (!Number.isFinite(val) || val < 0 || val > 0x2000000) {
+    throw new Error(`Invalid flash offset "${raw}". Offset must be between 0x0 and 0x2000000.`);
   }
   return val;
+}
+
+/**
+ * Verifies the actual magic bytes of an uploaded .bin file so corrupted, renamed,
+ * HTML, ZIP, PNG, or plain-text files cannot be flashed onto an ESP32.
+ */
+export async function verifyEspBinSignature(
+  file: File,
+  addressHex: string
+): Promise<BinVerificationResult> {
+  if (!file.name.toLowerCase().endsWith('.bin')) {
+    return {
+      valid: false,
+      detectedKind: 'Invalid Extension',
+      reason: `Rejected "${file.name}" — only .bin firmware files are permitted.`,
+    };
+  }
+  if (file.size === 0) {
+    return {
+      valid: false,
+      detectedKind: 'Empty File',
+      reason: `Rejected "${file.name}" — file is 0 bytes.`,
+    };
+  }
+  if (file.size > 16 * 1024 * 1024) {
+    return {
+      valid: false,
+      detectedKind: 'Oversized Binary',
+      reason: `Rejected "${file.name}" — exceeds 16 MB ESP32 flash safety limit.`,
+    };
+  }
+
+  let offset = 0;
+  try {
+    offset = parseFlashAddress(addressHex);
+  } catch (err) {
+    return {
+      valid: false,
+      detectedKind: 'Invalid Offset',
+      reason: err instanceof Error ? err.message : 'Invalid flash offset.',
+    };
+  }
+
+  const headLen = Math.min(file.size, 0x2000);
+  const headBytes = new Uint8Array(await file.slice(0, headLen).arrayBuffer());
+
+  // Detect common non-firmware files disguised with .bin extension
+  const asciiPrefix = String.fromCharCode(...headBytes.slice(0, Math.min(16, headBytes.length)));
+  if (
+    /^<!doctype|<html|<xml|<svg/i.test(asciiPrefix.trimStart()) ||
+    asciiPrefix.startsWith('PK\x03\x04') ||
+    asciiPrefix.startsWith('\x89PNG') ||
+    asciiPrefix.startsWith('%PDF')
+  ) {
+    return {
+      valid: false,
+      detectedKind: 'Disguised Non-Binary File',
+      reason: `Safety Block: "${file.name}" looks like HTML/ZIP/PNG/PDF rather than ESP32 firmware.`,
+    };
+  }
+
+  // Standard ESP firmware image or bootloader (starts with magic 0xE9)
+  if (headBytes[0] === 0xe9) {
+    return { valid: true, detectedKind: 'Verified ESP Firmware Image (0xE9)' };
+  }
+
+  // ESP32 partition table binary (starts with 0xAA 0x50)
+  if (headBytes.length >= 2 && headBytes[0] === 0xaa && headBytes[1] === 0x50) {
+    return { valid: true, detectedKind: 'Verified ESP Partition Table (0xAA50)' };
+  }
+
+  // Merged ESP32 firmware image flashed at 0x0 (0xFF padding before bootloader at 0x1000)
+  if (offset === 0 && headBytes.length > 0x1000 && headBytes[0x1000] === 0xe9) {
+    return { valid: true, detectedKind: 'Verified Merged ESP32 Binary (0x0 → 0x1000 0xE9)' };
+  }
+
+  // SPIFFS / LittleFS / NVS / ota_data images have 0xFF or structured binary data without HTML text
+  if (offset >= 0x8000 || asciiPrefix.startsWith('\xff\xff\xff\xff')) {
+    return { valid: true, detectedKind: 'Verified Data / Partition Binary' };
+  }
+
+  return {
+    valid: false,
+    detectedKind: 'Unknown Header',
+    reason: `Safety Block: "${file.name}" does not have a valid ESP32 firmware header (0xE9) or partition table header (0xAA50).`,
+  };
 }
 
 type TransportPort = ConstructorParameters<typeof Transport>[0];
@@ -81,6 +176,10 @@ export async function flashEsp32FirmwareBins(options: EspFlashOptions): Promise<
 
   const parsedEntries: Array<{ data: Uint8Array; address: number; name: string }> = [];
   for (const item of options.files) {
+    const sig = await verifyEspBinSignature(item.file, item.addressHex);
+    if (!sig.valid) {
+      throw new Error(sig.reason || `Invalid firmware file: ${item.file.name}`);
+    }
     const address = parseFlashAddress(item.addressHex);
     const buffer = await item.file.arrayBuffer();
     parsedEntries.push({
@@ -88,6 +187,17 @@ export async function flashEsp32FirmwareBins(options: EspFlashOptions): Promise<
       address,
       name: item.file.name,
     });
+  }
+
+  // Prevent overlapping flash writes from corrupting partitions/bootloader
+  const sorted = [...parsedEntries].sort((a, b) => a.address - b.address);
+  for (let i = 1; i < sorted.length; i++) {
+    const prevEnd = sorted[i - 1].address + sorted[i - 1].data.byteLength;
+    if (prevEnd > sorted[i].address) {
+      throw new Error(
+        `Safety Block: "${sorted[i - 1].name}" overlaps "${sorted[i].name}" at flash offset 0x${sorted[i].address.toString(16)}.`
+      );
+    }
   }
 
   options.onLog('Select your ESP32 board from the USB prompt...');

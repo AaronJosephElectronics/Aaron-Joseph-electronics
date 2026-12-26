@@ -1,8 +1,9 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
+import { AppView } from './Navbar';
 
 interface ProjectsSectionProps {
-  onNavigate: (view: 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'weather-station') => void;
+  onNavigate: (view: AppView) => void;
 }
 
 const PortCityPreview: React.FC = () => (

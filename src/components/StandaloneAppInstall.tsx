@@ -3,7 +3,7 @@ import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { ChromeInstallFallbackButton } from './ApkFallbackGuide';
 
-export type StandaloneAppId = 'esp' | 'led';
+export type StandaloneAppId = 'esp' | 'led' | 'code';
 
 const ST_JOSEPH_ICON_SRC = '/st-joseph-photo.png';
 
@@ -12,7 +12,7 @@ export const STANDALONE_APP_META: Record<
   {
     name: string;
     path: string;
-    view: 'st-joseph-esp' | 'st-joseph-led';
+    view: 'st-joseph-esp' | 'st-joseph-led' | 'st-joseph-code';
     manifestPath: string;
     icon512: string;
   }
@@ -30,6 +30,13 @@ export const STANDALONE_APP_META: Record<
     view: 'st-joseph-led',
     manifestPath: '/manifest-st-joseph-led.json',
     icon512: '/st-joseph-led-512.png',
+  },
+  code: {
+    name: 'St. Joseph Code',
+    path: '/st-joseph-code',
+    view: 'st-joseph-code',
+    manifestPath: '/manifest-st-joseph-code.json',
+    icon512: '/st-joseph-esp-512.png',
   },
 };
 
@@ -114,7 +121,7 @@ export const StandaloneAppInstallButton: React.FC<StandaloneAppInstallButtonProp
     }
 
     // From the home page, open the standalone app's own route so Chrome binds the native
-    // install prompt directly to St. Joseph ESP / St. Joseph LED (not the main AJE app).
+    // install prompt directly to St. Joseph ESP / LED / Code (not the main AJE app).
     if (typeof window !== 'undefined') {
       window.location.assign(meta.path);
       return;

@@ -211,3 +211,53 @@ export function findOpAmpRatioPair(targetRatio: number): { rf: number; rin: numb
 export function formatHex(val: number, pad = 2): string {
   return `0x${(val >>> 0).toString(16).toUpperCase().padStart(pad, '0')}`;
 }
+
+export const E12_BASE = [1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2];
+
+export function nearestE12Value(target: number): number {
+  if (!Number.isFinite(target) || target <= 0) return 0;
+  const exp = Math.floor(Math.log10(target));
+  let best = E12_BASE[0] * Math.pow(10, exp);
+  let bestErr = Math.abs(best - target);
+  for (const e of [exp - 1, exp, exp + 1]) {
+    const mult = Math.pow(10, e);
+    for (const base of E12_BASE) {
+      const candidate = base * mult;
+      const err = Math.abs(candidate - target);
+      if (err < bestErr) {
+        bestErr = err;
+        best = candidate;
+      }
+    }
+  }
+  return Number(best.toPrecision(3));
+}
+
+export interface ResistorKitSnap {
+  e12Ohms: number;
+  e12Label: string;
+  e12ErrPct: number;
+  e24Ohms: number;
+  e24Label: string;
+  e24UpOhms: number;
+  e24UpLabel: string;
+  e24ErrPct: number;
+}
+
+export function getResistorKitSnap(targetOhms: number): ResistorKitSnap | null {
+  if (!Number.isFinite(targetOhms) || targetOhms <= 0) return null;
+  const e12 = nearestE12Value(targetOhms);
+  const e24 = nearestE24Value(targetOhms, 'nearest');
+  const e24Up = nearestE24Value(targetOhms, 'up');
+  return {
+    e12Ohms: e12,
+    e12Label: formatOhms(e12),
+    e12ErrPct: Math.abs((e12 - targetOhms) / targetOhms) * 100,
+    e24Ohms: e24,
+    e24Label: formatOhms(e24),
+    e24UpOhms: e24Up,
+    e24UpLabel: formatOhms(e24Up),
+    e24ErrPct: Math.abs((e24 - targetOhms) / targetOhms) * 100,
+  };
+}
+

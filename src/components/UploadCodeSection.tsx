@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowRightLeft,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Cpu,
   Download,
@@ -11,65 +13,84 @@ import {
   FileCode2,
   Flame,
   FolderOpen,
+  MoreHorizontal,
   Play,
   Plus,
   RefreshCw,
   Square,
+  Terminal,
   Trash2,
   Upload,
+  Usb,
+  Wifi,
 } from 'lucide-react';
+import { LightCodeEditor } from './LightCodeEditor';
+import { useExperienceMode } from '../context/ExperienceModeContext';
 import { useSerialHub } from '../context/SerialHubContext';
+import { useToolFinder, useToolTabSync } from '../context/ToolFinderContext';
 import {
   ARDUINO_PRESETS,
   convertArduinoToMicropython,
   DEFAULT_ST7735_PINS,
   St7735PinConfig,
 } from '../utils/arduinoToMicropython';
+import {
+  IDE_BOARDS,
+  IdeBoardId,
+  SketchVerifyReport,
+  verifyArduinoSketch,
+} from '../utils/arduinoSketchChecker';
 import { flashEsp32FirmwareBins, FlashFileEntry } from '../utils/espWebFlasher';
 import { sendMicropythonControlCommand, uploadMicropythonMainPy } from '../utils/micropythonRepl';
+import { sanitizeSerialText } from '../utils/sketchSecurityGuard';
+import {
+  uploadBinViaHttpOta,
+  uploadMicropythonViaWebReplOta,
+  validateOtaTargetUrl,
+} from '../utils/wifiOtaUploader';
 
-type StudioTab = 'converter' | 'flasher' | 'links';
+type UploadWorkspaceTab = 'ide' | 'converter' | 'flasher' | 'links';
 
 const EXTERNAL_TOOL_LINKS = [
   {
     name: 'MicroPython ESP32 Firmware (.bin)',
     badge: '1-Time Setup',
-    desc: 'Download the latest ESP32 GENERIC .bin firmware file here, then flash it onto your NodeMCU-32S in our ESP32 Web Flasher tab.',
+    desc: 'Download the latest ESP32 GENERIC .bin firmware file here, then flash it onto your NodeMCU-32S in our ESP32 Web Flasher.',
     url: 'https://micropython.org/download/ESP32_GENERIC/',
     cta: 'Get MicroPython .bin',
   },
   {
     name: 'ArduinoDroid (Android App)',
     badge: 'Offline Android C++',
-    desc: 'Compiles full ESP32 C++ libraries (like TFT_eSPI & BLE) directly on 64-bit Android phones. Force-stop it before using Chrome USB OTG.',
+    desc: 'Compiles full ESP32 & Arduino C++ libraries directly on 64-bit Android phones over USB OTG.',
     url: 'https://play.google.com/store/apps/details?id=name.antonsmirnov.android.arduinodroid2',
     cta: 'Open Google Play',
   },
   {
     name: 'Arduino Cloud Editor',
     badge: 'Online Compiler',
-    desc: 'Official browser IDE for editing and cloud-compiling Arduino & ESP32 sketches cleanly across devices.',
+    desc: 'Official browser IDE for editing and cloud-compiling Arduino & ESP32 sketches across devices.',
     url: 'https://app.arduino.cc/',
     cta: 'Open Arduino Cloud',
   },
   {
     name: 'Wokwi ESP32 & TFT Simulator',
     badge: 'Circuit Simulator',
-    desc: 'Test ESP32, ST7735 TFT displays, and dual-board UART wiring virtually right in your browser before wiring real hardware.',
+    desc: 'Test ESP32, Uno, ST7735 TFT displays, and sensors virtually before wiring real hardware.',
     url: 'https://wokwi.com/esp32',
     cta: 'Open Wokwi ESP32',
   },
   {
     name: 'Arduino IDE (Desktop)',
     badge: 'Export .bin',
-    desc: 'Use Sketch -> Export Compiled Binary on PC to create .bin files you can upload anytime from your phone using our Web Flasher.',
+    desc: 'Use Sketch -> Export Compiled Binary on PC to flash .hex/.bin firmware cleanly via USB.',
     url: 'https://www.arduino.cc/en/software',
     cta: 'Download Arduino IDE',
   },
   {
     name: 'ESP32 Pinout Reference',
     badge: 'Wiring Guide',
-    desc: 'Quick GPIO reference for NodeMCU-32S & ESP32 WROOM pins (SPI TFT, UART2 TX17/RX16, I2C 21/22, and ADC1 safe inputs).',
+    desc: 'Quick GPIO reference for NodeMCU-32S & ESP32 WROOM pins (SPI, UART2 TX17/RX16, I²C 21/22, and ADC1).',
     url: 'https://randomnerdtutorials.com/esp32-pinout-reference-gpios/',
     cta: 'View Pinout Guide',
   },
@@ -82,37 +103,81 @@ function formatBytes(bytes: number): string {
 }
 
 export const UploadCodeSection: React.FC = () => {
+  const { isPro, setMode } = useExperienceMode();
   const { usbConnected, disconnectUsb, usbSupported, usbApiMode, addSystemLog } = useSerialHub();
+  const { jumpToSection } = useToolFinder();
 
-  const [activeTab, setActiveTab] = useState<StudioTab>('converter');
+  const [activeTab, setActiveTab] = useState<UploadWorkspaceTab>('ide');
+  useToolTabSync('uploader', setActiveTab);
 
-  // === Tab 1: C++ -> MicroPython Studio + OTG Uploader ===
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // If user switches to Beginner Mode while inside an advanced Pro upload tool, return to the clean Arduino IDE view.
+  useEffect(() => {
+    if (!isPro && activeTab !== 'ide') {
+      setActiveTab('ide');
+      setMoreMenuOpen(false);
+    }
+  }, [isPro, activeTab]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [moreMenuOpen]);
+
+  // === Shared Sketch State ===
   const [selectedPresetId, setSelectedPresetId] = useState<string>(ARDUINO_PRESETS[0].id);
+  const [selectedBoardId, setSelectedBoardId] = useState<IdeBoardId>('esp32');
+  const [sketchFilename, setSketchFilename] = useState<string>('blink_serial.ino');
   const [cppCode, setCppCode] = useState<string>(ARDUINO_PRESETS[0].code);
   const [tftPins, setTftPins] = useState<St7735PinConfig>(DEFAULT_ST7735_PINS);
   const [showPinConfig, setShowPinConfig] = useState<boolean>(false);
+  const [copiedSketch, setCopiedSketch] = useState(false);
+  const inoInputRef = useRef<HTMLInputElement | null>(null);
 
+  // IDE Verify & Upload console state
+  const [verifyReport, setVerifyReport] = useState<SketchVerifyReport | null>(null);
+  const [ideLogs, setIdeLogs] = useState<string[]>([
+    'Ready — click Verify to check your code, or Upload to send to ESP32 over USB.',
+  ]);
+
+  // MicroPython / REPL state (shared by IDE Upload and Pro Converter tab)
   const conversion = useMemo(
     () => convertArduinoToMicropython(cppCode, tftPins),
     [cppCode, tftPins]
   );
-
   const [pyOverride, setPyOverride] = useState<string | null>(null);
+  const [targetPyFile, setTargetPyFile] = useState<'main.py' | 'boot.py'>('main.py');
   const effectivePython = pyOverride ?? conversion.pythonCode;
   const [copiedPy, setCopiedPy] = useState(false);
 
+  const [uploadTransport, setUploadTransport] = useState<'otg' | 'ota'>('otg');
+  const [otaWsUrl, setOtaWsUrl] = useState('ws://192.168.4.1:8266/');
+  const [otaPassword, setOtaPassword] = useState('');
+  const [otaReboot, setOtaReboot] = useState(true);
   const [replBusy, setReplBusy] = useState(false);
   const [replProgress, setReplProgress] = useState(0);
   const [replLogs, setReplLogs] = useState<string[]>([]);
   const [replError, setReplError] = useState<string>('');
   const [replSuccess, setReplSuccess] = useState<string>('');
-  const inoInputRef = useRef<HTMLInputElement | null>(null);
 
-  // === Tab 2: ESP32 .bin Web Flasher (esptool-js) ===
+  // === Pro Tab: ESP32 .bin Web Flasher (USB OTG + Wi-Fi OTA) ===
+  const [flashTransport, setFlashTransport] = useState<'otg' | 'ota'>('otg');
+  const [otaHttpUrl, setOtaHttpUrl] = useState('http://192.168.4.1/update');
+  const [otaHttpUser, setOtaHttpUser] = useState('');
+  const [otaHttpPass, setOtaHttpPass] = useState('');
   const [flashFiles, setFlashFiles] = useState<FlashFileEntry[]>([]);
   const [flashBaud, setFlashBaud] = useState<number>(115200);
   const [eraseAll, setEraseAll] = useState<boolean>(false);
   const [defaultOffsetHex, setDefaultOffsetHex] = useState<string>('0x1000');
+  const [isDraggingBin, setIsDraggingBin] = useState<boolean>(false);
   const [flashBusy, setFlashBusy] = useState<boolean>(false);
   const [flashProgress, setFlashProgress] = useState<{
     fileIndex: number;
@@ -125,28 +190,62 @@ export const UploadCodeSection: React.FC = () => {
   const [flashDoneChip, setFlashDoneChip] = useState<string>('');
   const binInputRef = useRef<HTMLInputElement | null>(null);
 
+  const selectedBoard = IDE_BOARDS.find((b) => b.id === selectedBoardId) ?? IDE_BOARDS[0];
+  const lineCount = useMemo(() => cppCode.split(/\r?\n/).length, [cppCode]);
+
   const handleLoadPreset = (presetId: string) => {
     const preset = ARDUINO_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     setSelectedPresetId(preset.id);
+    setSketchFilename(`${preset.id.replace(/-/g, '_')}.ino`);
     setCppCode(preset.code);
     setPyOverride(null);
+    setVerifyReport(null);
+    setReplError('');
+    setReplSuccess('');
+    setIdeLogs([`Loaded "${preset.title}" (${preset.code.split(/\r?\n/).length} lines).`]);
   };
 
   const handleOpenInoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const text = await file.text();
+    setSketchFilename(file.name);
     setCppCode(text);
     setPyOverride(null);
+    setVerifyReport(null);
+    setIdeLogs([`Opened file "${file.name}". Click Verify or Upload when ready.`]);
     e.target.value = '';
+  };
+
+  const handleDownloadIno = () => {
+    const safeName = sketchFilename.endsWith('.ino') ? sketchFilename : `${sketchFilename}.ino`;
+    const blob = new Blob([cppCode], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopySketch = async () => {
+    try {
+      await navigator.clipboard.writeText(cppCode);
+      setCopiedSketch(true);
+      window.setTimeout(() => setCopiedSketch(false), 1600);
+    } catch {
+      // ignore clipboard errors
+    }
   };
 
   const handleCopyPython = async () => {
     try {
       await navigator.clipboard.writeText(effectivePython);
       setCopiedPy(true);
-      setTimeout(() => setCopiedPy(false), 1800);
+      window.setTimeout(() => setCopiedPy(false), 1800);
     } catch {
       // ignore clipboard errors
     }
@@ -157,7 +256,7 @@ export const UploadCodeSection: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'main.py';
+    a.download = targetPyFile;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -166,31 +265,114 @@ export const UploadCodeSection: React.FC = () => {
 
   const pushReplLog = (line: string) => {
     setReplLogs((prev) => [...prev.slice(-60), line]);
+    setIdeLogs((prev) => [...prev.slice(-60), line]);
   };
 
-  const handleUploadMicropython = async () => {
+  const handleVerifySketch = (): SketchVerifyReport => {
+    const report = verifyArduinoSketch(cppCode, selectedBoardId);
+    setVerifyReport(report);
+    const lines: string[] = [
+      `Verifying "${sketchFilename}" for ${selectedBoard.label}...`,
+      ...report.diagnostics.map((d) =>
+        d.level === 'error'
+          ? `ERROR: ${d.message}`
+          : d.level === 'warn'
+            ? `WARNING: ${d.message}`
+            : d.message
+      ),
+    ];
+    setIdeLogs(lines);
+    return report;
+  };
+
+  const handleUploadMicropython = async (runVerifyFirst = false, forcedMode?: 'otg' | 'ota') => {
+    const mode = forcedMode ?? uploadTransport;
     setReplError('');
     setReplSuccess('');
-    setReplLogs([]);
     setReplProgress(0);
+
+    if (runVerifyFirst) {
+      const report = handleVerifySketch();
+      if (!report.passed) {
+        setReplError('Fix the syntax errors listed below before uploading.');
+        return;
+      }
+
+      if (!selectedBoard.directWebUpload) {
+        setIdeLogs((prev) => [
+          ...prev,
+          `Note: ${selectedBoard.label} uses compiled C++ firmware — click "Download .ino" to flash with Arduino IDE or ArduinoDroid.`,
+        ]);
+        return;
+      }
+    }
+
+    if (mode === 'ota') {
+      const urlCheck = validateOtaTargetUrl(otaWsUrl, 'ws');
+      if (!urlCheck.valid) {
+        setReplError(urlCheck.reason || 'Enter a valid local Wi-Fi WebREPL address.');
+        return;
+      }
+
+      setReplLogs([]);
+      setReplBusy(true);
+      setIdeLogs([`Starting Wi-Fi WebREPL OTA upload to ${urlCheck.normalizedUrl}...`]);
+
+      try {
+        await uploadMicropythonViaWebReplOta({
+          wsUrl: urlCheck.normalizedUrl,
+          password: otaPassword,
+          filename: targetPyFile,
+          code: effectivePython,
+          softReboot: otaReboot,
+          onLog: pushReplLog,
+          onProgress: setReplProgress,
+        });
+        setReplSuccess(
+          `Done uploading wirelessly via Wi-Fi OTA! ${targetPyFile} is now running on your ${selectedBoard.label}.`
+        );
+        addSystemLog(`Uploaded ${targetPyFile} via Wi-Fi OTA`, 'wifi');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Wi-Fi OTA upload failed.';
+        setReplError(msg);
+        pushReplLog(`Error: ${sanitizeSerialText(msg)}`);
+      } finally {
+        setReplBusy(false);
+      }
+      return;
+    }
+
+    if (!usbSupported) {
+      setReplError(
+        'Direct USB OTG upload requires Chrome or Edge on Desktop, or Chrome on Android with a USB OTG cable (or switch to OTA Wi-Fi).'
+      );
+      setIdeLogs((prev) => [
+        ...prev,
+        'Browser notice: Web Serial / WebUSB is not available in this browser. Use Wi-Fi OTA or download .ino.',
+      ]);
+      return;
+    }
+
+    setReplLogs([]);
     setReplBusy(true);
+    setIdeLogs([`Preparing "${sketchFilename}" for ${selectedBoard.label} over USB OTG...`]);
 
     try {
       if (usbConnected) {
-        pushReplLog('Closing active Serial Monitor port so uploader can claim USB...');
+        pushReplLog('Pausing Serial Monitor so uploader can access USB port...');
         await disconnectUsb();
       }
       await uploadMicropythonMainPy({
         code: effectivePython,
-        filename: 'main.py',
+        filename: targetPyFile,
         mode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
         onLog: pushReplLog,
         onProgress: setReplProgress,
       });
-      setReplSuccess('Uploaded main.py cleanly and started on ESP32!');
-      addSystemLog('Uploaded main.py via OTG MicroPython REPL', 'usb');
+      setReplSuccess(`Done uploading over USB OTG! ${targetPyFile} is now running on your ${selectedBoard.label}.`);
+      addSystemLog(`Uploaded ${targetPyFile} via USB OTG`, 'usb');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'MicroPython upload failed.';
+      const msg = err instanceof Error ? err.message : 'Upload failed.';
       setReplError(msg);
       pushReplLog(`Error: ${msg}`);
     } finally {
@@ -216,8 +398,7 @@ export const UploadCodeSection: React.FC = () => {
     }
   };
 
-  const handleAddBinFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(e.target.files || []);
+  const processBinFileList = (picked: File[]) => {
     if (picked.length === 0) return;
 
     const guessedEntries: FlashFileEntry[] = picked.map((file, idx) => {
@@ -239,6 +420,11 @@ export const UploadCodeSection: React.FC = () => {
     });
 
     setFlashFiles((prev) => [...prev, ...guessedEntries]);
+  };
+
+  const handleAddBinFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    processBinFileList(picked);
     e.target.value = '';
   };
 
@@ -251,6 +437,50 @@ export const UploadCodeSection: React.FC = () => {
   };
 
   const handleStartFlash = async () => {
+    if (flashFiles.length === 0) return;
+
+    if (flashTransport === 'ota') {
+      const urlCheck = validateOtaTargetUrl(otaHttpUrl, 'http');
+      if (!urlCheck.valid) {
+        setFlashError(urlCheck.reason || 'Enter a valid local Wi-Fi OTA URL.');
+        return;
+      }
+
+      const appEntry =
+        flashFiles.find((f) => {
+          const n = f.file.name.toLowerCase();
+          return !n.includes('bootloader') && !n.includes('partition') && !n.includes('boot_app');
+        }) ?? flashFiles[0];
+
+      setFlashError('');
+      setFlashDoneChip('');
+      setFlashLogs([`Starting Wi-Fi HTTP OTA for "${appEntry.file.name}"...`]);
+      setFlashProgress({ fileIndex: 0, totalFiles: 1, percent: 0, chipName: 'ESP32 Wi-Fi OTA' });
+      setFlashBusy(true);
+
+      try {
+        await uploadBinViaHttpOta({
+          endpointUrl: urlCheck.normalizedUrl,
+          file: appEntry.file,
+          addressHex: appEntry.addressHex,
+          username: otaHttpUser.trim() || undefined,
+          password: otaHttpPass || undefined,
+          onLog: (line) => setFlashLogs((prev) => [...prev.slice(-100), sanitizeSerialText(line)]),
+          onProgress: (pct) =>
+            setFlashProgress({ fileIndex: 0, totalFiles: 1, percent: pct, chipName: 'ESP32 Wi-Fi OTA' }),
+        });
+        setFlashDoneChip('ESP32 over Wi-Fi OTA');
+        addSystemLog(`Flashed ${appEntry.file.name} via Wi-Fi OTA`, 'wifi');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Wi-Fi OTA flash failed.';
+        setFlashError(msg);
+        setFlashLogs((prev) => [...prev.slice(-100), `Error: ${sanitizeSerialText(msg)}`]);
+      } finally {
+        setFlashBusy(false);
+      }
+      return;
+    }
+
     setFlashError('');
     setFlashDoneChip('');
     setFlashLogs([]);
@@ -282,81 +512,455 @@ export const UploadCodeSection: React.FC = () => {
     }
   };
 
+  const PRO_MORE_OPTIONS: Array<{ id: UploadWorkspaceTab; label: string; desc: string }> = [
+    { id: 'ide', label: 'Arduino IDE Editor', desc: 'Simple toolbar, Verify & 1-click Upload' },
+    { id: 'converter', label: 'MicroPython Studio (main.py)', desc: 'Full C++ → Python converter & REPL controls' },
+    { id: 'flasher', label: 'ESP32 .bin Binary Flasher', desc: 'Multi-file bootloader/app esptool flasher' },
+    { id: 'links', label: 'External Compilers & Setup', desc: 'ArduinoDroid, Arduino IDE, Cloud & Wokwi' },
+  ];
+
+  const activeTabMeta = PRO_MORE_OPTIONS.find((o) => o.id === activeTab) ?? PRO_MORE_OPTIONS[0];
+
   return (
-    <section id="uploader" className="py-16 lg:py-20 bg-white border-b border-slate-200">
-      <div className="max-w-[1200px] mx-auto px-6 space-y-8">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
+    <section id="uploader" className="py-14 lg:py-16 bg-white border-b border-slate-200">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 space-y-6">
+        {/* Header + Pro "More" Menu */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="min-w-0">
             <h2 className="text-3xl sm:text-4xl font-light text-[#282523] tracking-tight">
-              Upload Your Code &amp; <strong className="font-bold">ESP32 Flasher</strong>
+              Upload Your <strong className="font-bold">Code</strong>
             </h2>
-            <p className="text-base text-slate-600 mt-2 max-w-2xl">
-              Convert Arduino C++ sketches into self-contained MicroPython (with inline ST7735 TFT &amp; dual-ESP32 Serial2 UART drivers) and upload straight over phone OTG—or flash any compiled <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">.bin</code> firmware.
+            <p className="text-sm sm:text-base text-slate-600 mt-1.5 max-w-2xl">
+              {activeTab === 'ide'
+                ? 'Pick your board, click Verify to check syntax, and Upload directly over USB — just like Arduino IDE & ArduinoDroid.'
+                : activeTabMeta.desc}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <a
-              href="https://micropython.org/download/ESP32_GENERIC/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#075985] bg-[#F0F9FF] hover:bg-sky-100 border border-[#075985]/30 rounded-lg transition-colors"
-            >
-              <span>Download MicroPython .bin</span>
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-            </a>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+            {isPro ? (
+              <div className="relative" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen((prev) => !prev)}
+                  aria-expanded={moreMenuOpen}
+                  aria-haspopup="menu"
+                  className="inline-flex items-center gap-2 max-w-full px-3.5 py-2 text-xs font-semibold text-[#1F2328] bg-[#F8FAFC] hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <MoreHorizontal className="w-4 h-4 text-[#075985] shrink-0" aria-hidden="true" />
+                  <span className="sm:hidden">More Tools</span>
+                  <span className="hidden sm:inline">
+                    More: {activeTab === 'ide' ? 'MicroPython / .bin / IDE' : activeTabMeta.label}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {moreMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 bg-black/40 z-40 sm:hidden"
+                      onClick={() => setMoreMenuOpen(false)}
+                      aria-hidden="true"
+                    />
+                    <div
+                      role="menu"
+                      className="fixed inset-x-3 bottom-3 z-50 max-h-[75vh] overflow-y-auto rounded-2xl sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-72 sm:max-h-[80vh] sm:rounded-xl bg-white border border-slate-200 shadow-xl p-2 sm:p-1.5 space-y-1"
+                    >
+                      <div className="flex items-center justify-between px-2 py-1.5 border-b border-slate-100 sm:hidden">
+                        <span className="text-xs font-bold text-[#1F2328]">More Pro Tools</span>
+                        <button
+                          type="button"
+                          onClick={() => setMoreMenuOpen(false)}
+                          aria-label="Close More Tools menu"
+                          className="p-1 text-slate-500 hover:text-slate-800 rounded text-xs font-semibold"
+                        >
+                          Done
+                        </button>
+                      </div>
+                      {PRO_MORE_OPTIONS.map((opt) => {
+                        const active = activeTab === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            onClick={() => {
+                              setActiveTab(opt.id);
+                              setMoreMenuOpen(false);
+                            }}
+                            className={`w-full text-left rounded-lg px-3 py-2.5 sm:py-2 transition-colors ${
+                              active
+                                ? 'bg-[#F0F9FF] text-[#075985] border border-[#075985]/30'
+                                : 'hover:bg-slate-50 text-[#1F2328] border border-transparent'
+                            }`}
+                          >
+                            <span className="block text-xs font-bold">{opt.label}</span>
+                            <span className="block text-[11px] text-slate-500 mt-0.5">{opt.desc}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('pro');
+                  setActiveTab('converter');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 hover:text-[#075985] bg-[#F8FAFC] border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title="Switch to Pro mode to access MicroPython converter and .bin firmware flasher"
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>MicroPython &amp; .bin (Pro)</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Mode Switcher */}
-        <div className="bg-slate-100 p-1.5 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab('converter')}
-            className={`flex items-center justify-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold rounded-lg transition-colors ${
-              activeTab === 'converter'
-                ? 'bg-white text-[#075985] border border-slate-200'
-                : 'text-slate-600 hover:text-[#1F2328]'
-            }`}
-          >
-            <ArrowRightLeft className="w-4 h-4" aria-hidden="true" />
-            <span>C++ → MicroPython &amp; OTG Upload</span>
-          </button>
+        {/* ===================== DEFAULT / BEGINNER VIEW: ARDUINO IDE STYLE ===================== */}
+        {activeTab === 'ide' && (
+          <div className="rounded-2xl border border-slate-300 bg-white overflow-hidden shadow-xs">
+            {/* Classic Clean Arduino IDE Top Toolbar */}
+            <div className="bg-[#F1F5F9] border-b border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              {/* Left: Primary Actions (Verify, Upload, Examples, Open, Save) */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleVerifySketch}
+                  disabled={replBusy}
+                  title="Check code syntax and pin safety"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#1F2328] bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                  <span>Verify</span>
+                </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('flasher')}
-            className={`flex items-center justify-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold rounded-lg transition-colors ${
-              activeTab === 'flasher'
-                ? 'bg-white text-[#075985] border border-slate-200'
-                : 'text-slate-600 hover:text-[#1F2328]'
-            }`}
-          >
-            <Flame className="w-4 h-4" aria-hidden="true" />
-            <span>ESP32 .bin Web Flasher</span>
-          </button>
+                <div className="inline-flex items-center p-0.5 bg-slate-200/80 rounded-lg border border-slate-300 shrink-0" role="group" aria-label="Upload mode">
+                  <button
+                    type="button"
+                    onClick={() => setUploadTransport('otg')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap ${
+                      uploadTransport === 'otg'
+                        ? 'bg-white text-[#1F2328] shadow-2xs'
+                        : 'text-slate-600 hover:text-[#1F2328]'
+                    }`}
+                  >
+                    <Usb className="w-3.5 h-3.5 text-[#075985]" aria-hidden="true" />
+                    <span>OTG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadTransport('ota')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap ${
+                      uploadTransport === 'ota'
+                        ? 'bg-white text-[#075985] shadow-2xs'
+                        : 'text-slate-600 hover:text-[#1F2328]'
+                    }`}
+                  >
+                    <Wifi className="w-3.5 h-3.5 text-[#075985]" aria-hidden="true" />
+                    <span>OTA Wi-Fi</span>
+                  </button>
+                </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('links')}
-            className={`flex items-center justify-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold rounded-lg transition-colors ${
-              activeTab === 'links'
-                ? 'bg-white text-[#075985] border border-slate-200'
-                : 'text-slate-600 hover:text-[#1F2328]'
-            }`}
-          >
-            <ExternalLink className="w-4 h-4" aria-hidden="true" />
-            <span>External Compilers &amp; Tools</span>
-          </button>
-        </div>
+                <button
+                  type="button"
+                  onClick={() => void handleUploadMicropython(true)}
+                  disabled={replBusy}
+                  title={
+                    !selectedBoard.directWebUpload
+                      ? 'Verify sketch & prepare .ino download'
+                      : uploadTransport === 'ota'
+                        ? 'Verify & Upload code wirelessly over Wi-Fi OTA'
+                        : 'Verify & Upload code to ESP32 over USB OTG'
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#075985] hover:bg-[#0C4A6E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  {replBusy ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : uploadTransport === 'ota' ? (
+                    <Wifi className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {replBusy
+                      ? `Uploading ${replProgress}%`
+                      : !selectedBoard.directWebUpload
+                        ? 'Check & Download .ino'
+                        : uploadTransport === 'ota'
+                          ? 'Upload OTA'
+                          : 'Upload OTG'}
+                  </span>
+                </button>
 
-        {/* ===================== TAB 1: C++ -> MICROPYTHON & OTG UPLOAD ===================== */}
-        {activeTab === 'converter' && (
+                <div className="hidden sm:block h-5 w-px bg-slate-300 mx-0.5" aria-hidden="true" />
+
+                {/* Starter Sketch Picker Dropdown */}
+                <select
+                  aria-label="Choose starter sketch"
+                  value={selectedPresetId}
+                  onChange={(e) => handleLoadPreset(e.target.value)}
+                  className="px-2.5 py-2 text-xs font-semibold text-[#1F2328] bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#075985] max-w-[200px]"
+                >
+                  {ARDUINO_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Example: {p.title}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => inoInputRef.current?.click()}
+                  title="Open an .ino file from your phone or computer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#075985]" aria-hidden="true" />
+                  <span>Open .ino</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadIno}
+                  title="Save sketch as .ino file"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                  <span>Save .ino</span>
+                </button>
+
+                <input
+                  ref={inoInputRef}
+                  type="file"
+                  accept=".ino,.cpp,.c,.h,.txt"
+                  onChange={(e) => void handleOpenInoFile(e)}
+                  className="hidden"
+                />
+              </div>
+
+              {/* Right: Board Selector + Serial Monitor button */}
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <select
+                  aria-label="Select target board"
+                  value={selectedBoardId}
+                  onChange={(e) => {
+                    setSelectedBoardId(e.target.value as IdeBoardId);
+                    setVerifyReport(null);
+                  }}
+                  className="min-w-0 max-w-full flex-1 sm:flex-initial px-2.5 py-2 text-xs font-semibold text-[#1F2328] bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#075985]"
+                >
+                  {IDE_BOARDS.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      Board: {b.label}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => jumpToSection('hubs')}
+                  title="Open Serial Monitor"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#075985] bg-white hover:bg-[#F0F9FF] border border-[#075985]/35 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Serial Monitor</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Wi-Fi OTA Settings Strip */}
+            {uploadTransport === 'ota' && (
+              <div className="bg-[#F0F9FF] border-b border-sky-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-[#075985] min-w-[200px] flex-1 sm:flex-initial">
+                    <span className="shrink-0">WebREPL URL:</span>
+                    <input
+                      type="text"
+                      value={otaWsUrl}
+                      onChange={(e) => setOtaWsUrl(e.target.value)}
+                      placeholder="ws://192.168.4.1:8266/"
+                      className="min-w-0 flex-1 sm:w-52 px-2.5 py-1.5 text-xs font-mono bg-white text-[#1F2328] border border-sky-300 rounded-md"
+                    />
+                  </label>
+
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-[#075985]">
+                    <span className="shrink-0">Password:</span>
+                    <input
+                      type="password"
+                      value={otaPassword}
+                      onChange={(e) => setOtaPassword(e.target.value)}
+                      placeholder="WebREPL pass"
+                      className="w-28 sm:w-32 px-2.5 py-1.5 text-xs font-mono bg-white text-[#1F2328] border border-sky-300 rounded-md"
+                    />
+                  </label>
+
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1F2328] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={otaReboot}
+                      onChange={(e) => setOtaReboot(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    <span>Reboot after OTA</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Browser USB notice if unsupported */}
+            {!usbSupported && uploadTransport === 'otg' && selectedBoard.directWebUpload && (
+              <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Direct USB OTG upload needs <strong>Chrome or Edge</strong> (Desktop or Android OTG). Or switch to <strong>OTA Wi-Fi</strong> or click <strong>Save .ino</strong>.
+                </span>
+              </div>
+            )}
+
+            {/* Sketch Tab Bar (Light Mode) */}
+            <div className="bg-[#F1F5F9] border-b border-slate-200 px-4 py-2 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileCode2 className="w-3.5 h-3.5 text-[#075985] shrink-0" aria-hidden="true" />
+                <span className="text-xs font-mono font-bold text-[#1F2328] truncate">
+                  {sketchFilename}
+                </span>
+                <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                  ({lineCount} lines)
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleCopySketch()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#1F2328] bg-white hover:bg-slate-50 border border-slate-300 rounded-md whitespace-nowrap shrink-0"
+              >
+                {copiedSketch ? (
+                  <>
+                    <Check className="w-3 h-3 text-emerald-600" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3 text-slate-500" />
+                    <span>Copy Code</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Clean Light ArduinoDroid Code Editor */}
+            <LightCodeEditor
+              ariaLabel="Arduino sketch editor"
+              value={cppCode}
+              onChange={(nextVal) => {
+                setCppCode(nextVal);
+                setPyOverride(null);
+                if (verifyReport) setVerifyReport(null);
+              }}
+              rows={15}
+            />
+
+            {/* IDE Upload Progress Bar */}
+            {(replBusy || replProgress > 0) && (
+              <div className="w-full h-1.5 bg-slate-200">
+                <div
+                  className="h-full bg-[#075985] transition-all duration-200"
+                  style={{ width: `${replProgress}%` }}
+                />
+              </div>
+            )}
+
+            {/* Classic ArduinoDroid Light Output Console */}
+            <div className="bg-[#F8FAFC] border-t border-slate-200 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-600 uppercase tracking-wide">
+                  Output Console · {selectedBoard.shortNote}
+                </span>
+
+                {verifyReport && (
+                  <span
+                    className={`text-xs font-semibold ${
+                      verifyReport.passed ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {verifyReport.summary}
+                  </span>
+                )}
+              </div>
+
+              {replError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-2">
+                  <span>{replError}</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {isPro && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('flasher')}
+                        className="font-semibold text-[#075985] underline"
+                      >
+                        Open .bin Flasher
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDownloadIno}
+                      className="font-semibold text-[#075985] underline"
+                    >
+                      Save .ino
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {replSuccess && (
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                  <span>{replSuccess}</span>
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection('hubs')}
+                    className="font-semibold text-[#075985] underline whitespace-nowrap"
+                  >
+                    Open Serial Monitor →
+                  </button>
+                </div>
+              )}
+
+              <div className="bg-white border border-slate-200 rounded-lg p-3 font-mono text-xs max-h-32 overflow-y-auto space-y-1">
+                {ideLogs.map((line, i) => (
+                  <div
+                    key={i}
+                    className={
+                      line.startsWith('ERROR:')
+                        ? 'text-rose-700 font-semibold'
+                        : line.startsWith('WARNING:')
+                          ? 'text-amber-700'
+                          : line.includes('Ready') || line.includes('cleanly') || line.includes('Done')
+                            ? 'text-emerald-700 font-medium'
+                            : 'text-[#1F2328]'
+                    }
+                  >
+                    {line}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===================== PRO MORE TOOL 1: MICROPYTHON & MAIN.PY CONVERTER ===================== */}
+        {isPro && activeTab === 'converter' && (
           <div className="space-y-6">
-            {/* Presets Bar */}
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-slate-700">Starter Sketches (Click to Load &amp; Convert)</p>
+                <p className="text-xs font-semibold text-slate-700">
+                  Starter Sketches (C++ → Self-Contained MicroPython)
+                </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -428,14 +1032,12 @@ export const UploadCodeSection: React.FC = () => {
               )}
             </div>
 
-            {/* Side-by-side Editors */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-              {/* Left: Arduino C++ */}
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <FileCode2 className="w-4 h-4 text-[#075985]" aria-hidden="true" />
-                    <h3 className="text-sm font-bold text-[#1F2328]">1. Arduino C++ (.ino)</h3>
+                    <h3 className="text-sm font-bold text-[#1F2328]">Arduino C++ ({sketchFilename})</h3>
                   </div>
                   <button
                     type="button"
@@ -446,26 +1048,32 @@ export const UploadCodeSection: React.FC = () => {
                     <span>Re-sync Python</span>
                   </button>
                 </div>
-
-                <textarea
-                  aria-label="Arduino C++ source code"
+                <LightCodeEditor
+                  ariaLabel="Arduino C++ source code"
                   value={cppCode}
-                  onChange={(e) => {
-                    setCppCode(e.target.value);
+                  onChange={(nextVal) => {
+                    setCppCode(nextVal);
                     setPyOverride(null);
                   }}
-                  rows={15}
-                  spellCheck={false}
-                  className="w-full p-4 bg-[#1F2328] text-slate-100 text-xs font-mono leading-relaxed focus:outline-none resize-y"
+                  rows={14}
+                  showSymbolBar={false}
                 />
               </div>
 
-              {/* Right: Converted MicroPython */}
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-emerald-700" aria-hidden="true" />
-                    <h3 className="text-sm font-bold text-[#1F2328]">2. MicroPython (main.py)</h3>
+                    <ArrowRightLeft className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                    <h3 className="text-sm font-bold text-[#1F2328]">MicroPython Output</h3>
+                    <select
+                      aria-label="MicroPython target filename"
+                      value={targetPyFile}
+                      onChange={(e) => setTargetPyFile(e.target.value as 'main.py' | 'boot.py')}
+                      className="px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded"
+                    >
+                      <option value="main.py">main.py</option>
+                      <option value="boot.py">boot.py</option>
+                    </select>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -482,29 +1090,27 @@ export const UploadCodeSection: React.FC = () => {
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md"
                     >
                       <Download className="w-3 h-3" aria-hidden="true" />
-                      <span>main.py</span>
+                      <span>{targetPyFile}</span>
                     </button>
                   </div>
                 </div>
-
-                <textarea
-                  aria-label="Converted MicroPython main.py code"
+                <LightCodeEditor
+                  ariaLabel="Converted MicroPython code"
                   value={effectivePython}
-                  onChange={(e) => setPyOverride(e.target.value)}
-                  rows={15}
-                  spellCheck={false}
-                  className="w-full p-4 bg-[#161B22] text-emerald-200 text-xs font-mono leading-relaxed focus:outline-none resize-y"
+                  onChange={(nextVal) => setPyOverride(nextVal)}
+                  rows={14}
+                  accentTone="python"
+                  showSymbolBar={false}
                 />
               </div>
             </div>
 
-            {/* Libraries converted + Honest warnings */}
             {(conversion.convertedLibraries.length > 0 || conversion.warnings.length > 0) && (
               <div className="space-y-2.5">
                 {conversion.convertedLibraries.length > 0 && (
                   <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex flex-wrap items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
-                    <span className="font-semibold">Converted &amp; inlined cleanly into main.py:</span>
+                    <span className="font-semibold">Converted &amp; inlined:</span>
                     {conversion.convertedLibraries.map((lib) => (
                       <span
                         key={lib}
@@ -530,22 +1136,21 @@ export const UploadCodeSection: React.FC = () => {
                       onClick={() => setActiveTab('flasher')}
                       className="shrink-0 font-semibold text-[#075985] underline"
                     >
-                      Open Web Flasher
+                      Open .bin Flasher
                     </button>
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Upload & Run Controls */}
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                   <h4 className="text-sm font-bold text-[#1F2328]">
-                    3. Upload &amp; Run straight on ESP32 via USB OTG
+                    Upload {targetPyFile} &amp; REPL Controls (USB OTG / Web Serial)
                   </h4>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    Requires MicroPython firmware on your ESP32 (flash once in the <strong>ESP32 .bin Web Flasher</strong> tab). Writes <code className="bg-white px-1 rounded border border-slate-200">main.py</code> in ~1 second and auto-runs.
+                    Requires MicroPython firmware flashed once onto your ESP32.
                   </p>
                 </div>
 
@@ -554,7 +1159,7 @@ export const UploadCodeSection: React.FC = () => {
                     type="button"
                     onClick={() => void handleReplControl('stop')}
                     disabled={replBusy || !usbSupported}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-lg"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-lg"
                   >
                     <Square className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Stop (Ctrl+C)</span>
@@ -564,7 +1169,7 @@ export const UploadCodeSection: React.FC = () => {
                     type="button"
                     onClick={() => void handleReplControl('reboot')}
                     disabled={replBusy || !usbSupported}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-lg"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-lg"
                   >
                     <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Reboot</span>
@@ -572,56 +1177,18 @@ export const UploadCodeSection: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => void handleUploadMicropython()}
+                    onClick={() => void handleUploadMicropython(false)}
                     disabled={replBusy || !usbSupported || !effectivePython.trim()}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] disabled:opacity-50 rounded-lg transition-colors"
+                    className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] disabled:opacity-50 rounded-lg transition-colors"
                   >
                     <Play className="w-4 h-4" aria-hidden="true" />
-                    <span>{replBusy ? `Uploading ${replProgress}%...` : 'Upload & Run on ESP32'}</span>
+                    <span>{replBusy ? `Uploading ${replProgress}%...` : `Upload ${targetPyFile}`}</span>
                   </button>
                 </div>
               </div>
 
-              {(replBusy || replProgress > 0) && (
-                <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[#075985] transition-all duration-200"
-                    style={{ width: `${replProgress}%` }}
-                  />
-                </div>
-              )}
-
-              {replError && (
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1.5">
-                  <p className="font-semibold">{replError}</p>
-                  <div className="flex flex-wrap gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('flasher')}
-                      className="text-[#075985] font-semibold underline"
-                    >
-                      Go to ESP32 .bin Web Flasher →
-                    </button>
-                    <a
-                      href="https://micropython.org/download/ESP32_GENERIC/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#075985] font-semibold underline"
-                    >
-                      Download MicroPython .bin →
-                    </a>
-                  </div>
-                </div>
-              )}
-
-              {replSuccess && (
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold">
-                  {replSuccess}
-                </div>
-              )}
-
               {replLogs.length > 0 && (
-                <div className="bg-[#1F2328] text-slate-200 rounded-lg p-3 text-xs font-mono max-h-36 overflow-y-auto space-y-0.5">
+                <div className="bg-white border border-slate-200 text-[#1F2328] rounded-lg p-3 text-xs font-mono max-h-36 overflow-y-auto space-y-0.5">
                   {replLogs.map((l, i) => (
                     <div key={i}>{l}</div>
                   ))}
@@ -631,92 +1198,165 @@ export const UploadCodeSection: React.FC = () => {
           </div>
         )}
 
-        {/* ===================== TAB 2: ESP32 .BIN WEB FLASHER ===================== */}
-        {activeTab === 'flasher' && (
+        {/* ===================== PRO MORE TOOL 2: ESP32 .BIN WEB FLASHER ===================== */}
+        {isPro && activeTab === 'flasher' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left controls */}
             <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-6 space-y-5">
-              <div>
-                <h3 className="text-lg font-bold text-[#1F2328]">ESP32 .bin Firmware Flasher</h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  Flashes MicroPython firmware or any compiled Arduino/PlatformIO <code className="bg-white px-1 rounded border border-slate-200">.bin</code> directly to NodeMCU-32S or ESP32 over Chrome USB OTG or Desktop Web Serial.
-                </p>
-              </div>
+              <div className="space-y-3">
+                <div>
+                  <h3 className="text-lg font-bold text-[#1F2328]">ESP32 .bin Flasher (OTG &amp; Wi-Fi OTA)</h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Flashes firmware <code className="bg-white px-1 rounded border border-slate-200">.bin</code> files over USB OTG cable or wirelessly via ESP32 HTTP OTA (<code className="bg-white px-1 rounded border border-slate-200">/update</code>).
+                  </p>
+                </div>
 
-              <div className="space-y-2">
-                <span className="block text-xs font-semibold text-slate-700">Default Offset Preset</span>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { label: 'MicroPython ESP32 (0x1000)', hex: '0x1000' },
-                    { label: 'Merged / S3 / C3 (0x0)', hex: '0x0' },
-                    { label: 'App Only (0x10000)', hex: '0x10000' },
-                    { label: 'Partitions (0x8000)', hex: '0x8000' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.hex}
-                      type="button"
-                      onClick={() => setDefaultOffsetHex(opt.hex)}
-                      className={`px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors ${
-                        defaultOffsetHex === opt.hex
-                          ? 'bg-[#1F2328] text-white border-[#1F2328]'
-                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                <div className="inline-flex w-full p-0.5 bg-slate-200/80 border border-slate-300 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFlashTransport('otg');
+                      setFlashError('');
+                    }}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md ${
+                      flashTransport === 'otg' ? 'bg-white text-[#1F2328] shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Usb className="w-3.5 h-3.5 text-[#075985]" />
+                    <span>USB OTG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFlashTransport('ota');
+                      setFlashError('');
+                    }}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md ${
+                      flashTransport === 'ota' ? 'bg-white text-[#075985] shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Wifi className="w-3.5 h-3.5 text-[#075985]" />
+                    <span>Wi-Fi OTA</span>
+                  </button>
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="flasher-baud" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Flash Speed (115200 is safest for phone OTG)
-                </label>
-                <select
-                  id="flasher-baud"
-                  value={flashBaud}
-                  onChange={(e) => setFlashBaud(Number(e.target.value))}
-                  disabled={flashBusy}
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-[#1F2328]"
-                >
-                  <option value={115200}>115200 baud (Best for Android OTG)</option>
-                  <option value={460800}>460800 baud (Fast)</option>
-                  <option value={921600}>921600 baud (Turbo PC)</option>
-                </select>
-              </div>
+              {flashTransport === 'otg' ? (
+                <>
+                  <div className="space-y-2">
+                    <span className="block text-xs font-semibold text-slate-700">Default Offset Preset</span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { label: 'MicroPython ESP32 (0x1000)', hex: '0x1000' },
+                        { label: 'Merged / S3 / C3 (0x0)', hex: '0x0' },
+                        { label: 'App Only (0x10000)', hex: '0x10000' },
+                        { label: 'Partitions (0x8000)', hex: '0x8000' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.hex}
+                          type="button"
+                          onClick={() => setDefaultOffsetHex(opt.hex)}
+                          className={`px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                            defaultOffsetHex === opt.hex
+                              ? 'bg-[#075985] text-white border-[#075985]'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={eraseAll}
-                  onChange={(e) => setEraseAll(e.target.checked)}
-                  disabled={flashBusy}
-                  className="rounded border-slate-300 text-[#075985] focus:ring-[#075985]"
-                />
-                <span>Erase entire flash before writing (recommended for fresh MicroPython)</span>
-              </label>
+                  <div>
+                    <label htmlFor="flasher-baud" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Flash Speed (115200 safest for Android OTG)
+                    </label>
+                    <select
+                      id="flasher-baud"
+                      value={flashBaud}
+                      onChange={(e) => setFlashBaud(Number(e.target.value))}
+                      disabled={flashBusy}
+                      className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-[#1F2328]"
+                    >
+                      <option value={115200}>115200 baud (Best for Android OTG)</option>
+                      <option value={460800}>460800 baud (Fast)</option>
+                      <option value={921600}>921600 baud (Turbo PC)</option>
+                    </select>
+                  </div>
 
-              <div className="pt-2 border-t border-slate-200 text-xs text-slate-600 space-y-1.5">
-                <p className="font-semibold text-[#1F2328]">Bootloader Tip for NodeMCU-32S / ESP32:</p>
-                <p>
-                  If logs pause at <code className="bg-white px-1 rounded border border-slate-200">Connecting...</code>, hold the <strong>BOOT</strong> button on your ESP32 for 2 seconds until upload starts.
-                </p>
-              </div>
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={eraseAll}
+                      onChange={(e) => setEraseAll(e.target.checked)}
+                      disabled={flashBusy}
+                      className="rounded border-slate-300 text-[#075985] focus:ring-[#075985]"
+                    />
+                    <span>Erase entire flash before writing</span>
+                  </label>
+
+                  <div className="pt-2 border-t border-slate-200 text-xs text-slate-600 space-y-1.5">
+                    <p className="font-semibold text-[#1F2328]">Bootloader Tip for ESP32:</p>
+                    <p>
+                      If logs pause at <code className="bg-white px-1 rounded border border-slate-200">Connecting...</code>, hold the <strong>BOOT</strong> button for 2 seconds until flashing begins.
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    ESP32 Wi-Fi OTA Endpoint
+                    <input
+                      type="text"
+                      value={otaHttpUrl}
+                      onChange={(e) => setOtaHttpUrl(e.target.value)}
+                      placeholder="http://192.168.4.1/update"
+                      className="mt-1 w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg text-[#1F2328]"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      User (optional)
+                      <input
+                        type="text"
+                        value={otaHttpUser}
+                        onChange={(e) => setOtaHttpUser(e.target.value)}
+                        placeholder="admin"
+                        className="mt-1 w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg text-[#1F2328]"
+                      />
+                    </label>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Password (optional)
+                      <input
+                        type="password"
+                        value={otaHttpPass}
+                        onChange={(e) => setOtaHttpPass(e.target.value)}
+                        placeholder="OTA pass"
+                        className="mt-1 w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg text-[#1F2328]"
+                      />
+                    </label>
+                  </div>
+
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Pushes a verified app `.bin` straight to an ESP32 `WebServer` / `ElegantOTA` `/update` endpoint over your local router Wi-Fi (enable CORS header on board; credentials are never stored).
+                  </p>
+                </div>
+              )}
             </div>
 
-            {/* Right file list & flash terminal */}
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h4 className="text-sm font-bold text-[#1F2328]">Firmware Binary Files (.bin)</h4>
-                  <p className="text-xs text-slate-500">Pick 1 merged/MicroPython .bin or multiple bootloader + partitions + app .bin files</p>
+                  <p className="text-xs text-slate-500">Drop or pick 1 merged .bin or multiple bootloader + partitions + app files</p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => binInputRef.current?.click()}
                   disabled={flashBusy}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1F2328] hover:bg-[#075985] disabled:opacity-50 rounded-lg transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] disabled:opacity-50 rounded-lg transition-colors"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
                   <span>Choose .bin File(s)</span>
@@ -732,11 +1372,30 @@ export const UploadCodeSection: React.FC = () => {
               </div>
 
               {flashFiles.length === 0 ? (
-                <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center space-y-2 bg-slate-50">
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingBin(true);
+                  }}
+                  onDragLeave={() => setIsDraggingBin(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingBin(false);
+                    processBinFileList(Array.from(e.dataTransfer.files));
+                  }}
+                  onClick={() => binInputRef.current?.click()}
+                  className={`border-2 border-dashed rounded-xl p-6 text-center space-y-2 cursor-pointer transition-colors ${
+                    isDraggingBin
+                      ? 'border-[#075985] bg-[#F0F9FF]'
+                      : 'border-slate-300 bg-slate-50 hover:border-[#075985]/60'
+                  }`}
+                >
                   <Upload className="w-6 h-6 text-[#075985] mx-auto" aria-hidden="true" />
-                  <p className="text-sm font-semibold text-[#1F2328]">No .bin file selected yet</p>
+                  <p className="text-sm font-semibold text-[#1F2328]">
+                    Drop .bin file(s) here or click to browse
+                  </p>
                   <p className="text-xs text-slate-600 max-w-md mx-auto">
-                    Need MicroPython firmware? Download <code className="bg-white px-1 rounded border border-slate-200">ESP32_GENERIC-*.bin</code> from MicroPython.org and pick it here at offset <code className="bg-white px-1 rounded border border-slate-200">0x1000</code>.
+                    Offsets auto-detect bootloader (`0x1000`), partitions (`0x8000`), app (`0x10000`), or merged (`0x0`).
                   </p>
                 </div>
               ) : (
@@ -777,17 +1436,29 @@ export const UploadCodeSection: React.FC = () => {
                 </div>
               )}
 
+              {flashTransport === 'otg' && !usbSupported && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950">
+                  Direct USB OTG flashing requires Chrome or Edge on Desktop or Android USB OTG (or switch to Wi-Fi OTA).
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => void handleStartFlash()}
-                disabled={flashBusy || flashFiles.length === 0 || !usbSupported}
+                disabled={flashBusy || flashFiles.length === 0 || (flashTransport === 'otg' && !usbSupported)}
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] disabled:opacity-50 rounded-xl transition-colors"
               >
-                <Flame className="w-4 h-4" aria-hidden="true" />
+                {flashTransport === 'ota' ? (
+                  <Wifi className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Flame className="w-4 h-4" aria-hidden="true" />
+                )}
                 <span>
                   {flashBusy && flashProgress
                     ? `Flashing File ${flashProgress.fileIndex + 1}/${flashProgress.totalFiles} — ${flashProgress.percent}%`
-                    : 'Flash Firmware to ESP32 (USB OTG)'}
+                    : flashTransport === 'ota'
+                      ? 'Upload Verified .bin via Wi-Fi OTA'
+                      : 'Flash Firmware to ESP32 (USB OTG)'}
                 </span>
               </button>
 
@@ -814,12 +1485,12 @@ export const UploadCodeSection: React.FC = () => {
 
               {flashDoneChip && (
                 <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold">
-                  Flashed {flashDoneChip} successfully! If you flashed MicroPython, switch to the C++ → MicroPython tab to upload and run code in 1 second.
+                  Flashed {flashDoneChip} successfully!
                 </div>
               )}
 
               {flashLogs.length > 0 && (
-                <div className="bg-[#1F2328] text-slate-100 rounded-xl p-3.5 text-xs font-mono max-h-48 overflow-y-auto space-y-1">
+                <div className="bg-[#F8FAFC] border border-slate-200 text-[#1F2328] rounded-xl p-3.5 text-xs font-mono max-h-48 overflow-y-auto space-y-1">
                   {flashLogs.map((line, i) => (
                     <div key={i} className="break-words">
                       {line}
@@ -831,8 +1502,8 @@ export const UploadCodeSection: React.FC = () => {
           </div>
         )}
 
-        {/* ===================== TAB 3: SUITABLE EXTERNAL COMPILERS & TOOLS ===================== */}
-        {activeTab === 'links' && (
+        {/* ===================== PRO MORE TOOL 3: EXTERNAL COMPILERS & SETUP ===================== */}
+        {isPro && activeTab === 'links' && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {EXTERNAL_TOOL_LINKS.map((tool) => (
               <div
@@ -840,7 +1511,7 @@ export const UploadCodeSection: React.FC = () => {
                 className="bg-slate-50 border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4"
               >
                 <div className="space-y-2">
-                  <span className="inline-block text-[11px] font-semibold text-[#075985] bg-white px-2.5 py-0.5 rounded border border-slate-200">
+                  <span className="text-[11px] font-semibold text-[#075985]">
                     {tool.badge}
                   </span>
                   <h3 className="text-base font-bold text-[#1F2328]">{tool.name}</h3>

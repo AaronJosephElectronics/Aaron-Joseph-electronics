@@ -17,6 +17,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolTabSync } from '../context/ToolFinderContext';
 import {
   ERROR_FIXES,
   GLOSSARY_TERMS,
@@ -49,6 +50,7 @@ export const BeginnerGuideSection: React.FC = () => {
   const { isPro, setMode } = useExperienceMode();
   const [expandedInPro, setExpandedInPro] = useState(false);
   const [activeTab, setActiveTab] = useState<BeginnerTab>('builds');
+  useToolTabSync('beginner-guide', setActiveTab);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Starter builds state

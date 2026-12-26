@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ResistorFinderPanel } from './ResistorFinderPanel';
 import { ComponentFinderPanel, FinderCategory } from './ComponentFinderPanel';
 import { I2cFinderPanel } from './I2cFinderPanel';
+import { useToolTabSync } from '../context/ToolFinderContext';
 
 type PartFinderTab =
   | 'resistor'
@@ -28,6 +29,7 @@ const PART_FINDER_TABS: { id: PartFinderTab; label: string }[] = [
 
 export const PartFinderSection: React.FC = () => {
   const [activeFinder, setActiveFinder] = useState<PartFinderTab>('resistor');
+  useToolTabSync('part-finders', setActiveFinder);
 
   return (
     <section id="part-finders" className="py-16 lg:py-20 border-b border-slate-200 bg-component-sheet">

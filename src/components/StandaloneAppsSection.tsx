@@ -35,6 +35,19 @@ const STANDALONE_CARDS = [
       'Built-in Pattern Maker saved on your device',
     ],
   },
+  {
+    key: 'code' as const,
+    view: 'st-joseph-code' as const,
+    title: 'St. Joseph Code',
+    subtitle: 'Safe Arduino & ESP32 IDE · 0 Ads, 0 Limits',
+    description:
+      'Write, verify, and upload unlimited sketches over USB with hardware pin safety checks and a live Serial Monitor — zero ads and zero compile limits.',
+    highlights: [
+      '0 ads & unlimited sketches, compiles & USB uploads',
+      'Hardware Safety Shield blocks hazardous ESP32 pins & bad .bin files',
+      'Arduino IDE + MicroPython + Safe .bin Flasher & Serial Monitor',
+    ],
+  },
 ];
 
 export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ onNavigate }) => {
@@ -53,7 +66,7 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
           {STANDALONE_CARDS.map((card) => (
             <article
               key={card.key}

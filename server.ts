@@ -40,7 +40,15 @@ async function startServer() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), payment=()');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=(), accelerometer=(), gyroscope=()'
+    );
+    res.setHeader(
+      'Content-Security-Policy',
+      "object-src 'none'; base-uri 'self'; form-action 'self'"
+    );
     if (isProduction && (req.secure || req.headers['x-forwarded-proto'] === 'https')) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -699,6 +707,16 @@ async function startServer() {
         'St. Joseph LED by Aaron Joseph Electronics: ESP32 LED strip controller with wiring tests, 5V power checks, OTA upload, BLE control, and pattern maker.',
       appTitle: 'St. Joseph LED',
     },
+    '/st-joseph-code': {
+      manifest: '/manifest-st-joseph-code.json',
+      appleIcon: '/st-joseph-esp-apple.png',
+      icon: '/st-joseph-esp-192.png',
+      socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-esp-512.png',
+      title: 'St. Joseph Code — Aaron Joseph Electronics',
+      description:
+        'St. Joseph Code by Aaron Joseph Electronics: zero-ad, unlimited Arduino & ESP32 coding app with hardware pin safety checks, USB OTG upload, .bin flasher, and Serial Monitor.',
+      appTitle: 'St. Joseph Code',
+    },
   };
 
   function applyStandaloneManifestHtml(
@@ -784,7 +802,7 @@ async function startServer() {
     return out;
   }
 
-  app.get(['/manifest-st-joseph-esp.json', '/manifest-st-joseph-led.json'], (req, res) => {
+  app.get(['/manifest-st-joseph-esp.json', '/manifest-st-joseph-led.json', '/manifest-st-joseph-code.json'], (req, res) => {
     const fileName = req.path.slice(1);
     const filePath = isProduction
       ? path.resolve(__dirname, 'dist', fileName)
@@ -821,7 +839,7 @@ async function startServer() {
       appType: 'spa',
     });
 
-    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/'], async (req, res, next) => {
+    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/', '/st-joseph-code', '/st-joseph-code/'], async (req, res, next) => {
       try {
         const cleanPath = req.path.replace(/\/+$/, '');
         const override = STANDALONE_HTML_OVERRIDES[cleanPath];
@@ -840,7 +858,7 @@ async function startServer() {
     const distIndexPath = path.join(distPath, 'index.html');
     app.use(express.static(distPath));
 
-    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/'], (req, res) => {
+    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/', '/st-joseph-code', '/st-joseph-code/'], (req, res) => {
       const cleanPath = req.path.replace(/\/+$/, '');
       const override = STANDALONE_HTML_OVERRIDES[cleanPath];
       if (!override) {

@@ -22,6 +22,8 @@ import {
 } from '../utils/electronicsCalculators';
 import { useLanguage } from '../context/LanguageContext';
 import { useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolTabSync } from '../context/ToolFinderContext';
+import { getResistorKitSnap } from './proToolsMath';
 import { UnitConverterPanel } from './UnitConverterPanel';
 
 type CalcTab =
@@ -39,6 +41,7 @@ export const ElectronicsLabSection: React.FC = () => {
   const { t } = useLanguage();
   const { isBeginner } = useExperienceMode();
   const [activeTool, setActiveTool] = useState<CalcTab>('voltage');
+  useToolTabSync('calculators', setActiveTool);
   const [showAdvancedInBeginner, setShowAdvancedInBeginner] = useState(false);
 
   const ADVANCED_TABS: CalcTab[] = ['converter', 'timer555', 'divider', 'lc'];
@@ -591,10 +594,15 @@ export const ElectronicsLabSection: React.FC = () => {
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500">Nearest E24</p>
+                  <p className="text-xs text-slate-500">Kit Standard (E12 / E24)</p>
                   <p className="text-lg font-semibold font-mono text-slate-900 mt-1 tabular-nums">
                     {ohmResult.valid ? formatResistance(nearestE24Up(ohmResult.resistance)) : '—'}
                   </p>
+                  {ohmResult.valid && getResistorKitSnap(ohmResult.resistance) && (
+                    <p className="text-[11px] font-mono text-slate-600 mt-0.5">
+                      E12 kit: {getResistorKitSnap(ohmResult.resistance)!.e12Label}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <p className="text-xs text-slate-500">Power Heat</p>
@@ -1190,25 +1198,32 @@ export const ElectronicsLabSection: React.FC = () => {
               </div>
 
               {ledResult.valid ? (
-                <div className="grid grid-cols-3 gap-3 p-4 rounded-xl bg-[#F6F7F9] border border-slate-200">
-                  <div>
-                    <p className="text-xs text-slate-500">Resistor Value</p>
-                    <p className="text-base font-bold text-[#D95D16] mt-1">
-                      {formatResistance(ledResult.exactOhms)}
-                    </p>
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-3 gap-3 p-4 rounded-xl bg-[#F6F7F9] border border-slate-200">
+                    <div>
+                      <p className="text-xs text-slate-500">Resistor Value</p>
+                      <p className="text-base font-bold text-[#D95D16] mt-1">
+                        {formatResistance(ledResult.exactOhms)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-500">Resistor Loss</p>
+                      <p className="text-base font-semibold text-slate-900 mt-1">
+                        {ledResult.resistorPowerMw} mW
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-500">Min Rating</p>
+                      <p className="text-sm font-semibold text-slate-900 mt-1.5">
+                        {ledResult.recommendedWattRating}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-xs text-slate-500">Resistor Loss</p>
-                    <p className="text-base font-semibold text-slate-900 mt-1">
-                      {ledResult.resistorPowerMw} mW
+                  {getResistorKitSnap(ledResult.exactOhms) && (
+                    <p className="text-xs text-slate-600 font-mono px-1">
+                      Nearest real kit resistor: <strong className="text-[#075985]">E12 {getResistorKitSnap(ledResult.exactOhms)!.e12Label}</strong> · E24 {getResistorKitSnap(ledResult.exactOhms)!.e24UpLabel} (next safe up)
                     </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-500">Min Rating</p>
-                    <p className="text-sm font-semibold text-slate-900 mt-1.5">
-                      {ledResult.recommendedWattRating}
-                    </p>
-                  </div>
+                  )}
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">

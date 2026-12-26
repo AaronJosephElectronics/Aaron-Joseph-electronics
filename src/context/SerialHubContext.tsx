@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { BLE_NORDIC_UART } from '../utils/firmwareGuideData';
 import { isWebUsbSupported, requestWebUsbSerialPort } from '../utils/webUsbSerial';
+import { sanitizeSerialText } from '../utils/sketchSecurityGuard';
 
 export type HubTransport = 'usb' | 'ble' | 'wifi';
 export type LineEnding = '\n' | '\r\n' | '';
@@ -157,7 +158,7 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const bleLineBufRef = useRef('');
 
   const pushLog = useCallback((direction: 'tx' | 'rx' | 'sys', transport: HubTransport, text: string) => {
-    const clean = text.replace(/\r/g, '');
+    const clean = sanitizeSerialText(text);
     if (!clean.length) return;
     setLogs((prev) => {
       const entry: SerialLogEntry = {

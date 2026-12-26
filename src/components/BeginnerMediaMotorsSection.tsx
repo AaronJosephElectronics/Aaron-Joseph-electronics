@@ -17,7 +17,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
-import { formatOhms } from './proToolsMath';
+import { useToolTabSync } from '../context/ToolFinderContext';
+import { formatOhms, getResistorKitSnap } from './proToolsMath';
 import {
   angleToPulseUs,
   BUZZER_NOTES,
@@ -67,6 +68,7 @@ const RGB_SWATCHES = ['#EF4444', '#F97316', '#FACC15', '#22C55E', '#06B6D4', '#3
 export const BeginnerMediaMotorsSection: React.FC = () => {
   const { isPro } = useExperienceMode();
   const [activeId, setActiveId] = useState<MediaToolId>('ledgrid');
+  useToolTabSync('leds-motors-tools', setActiveId);
   const [filter, setFilter] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -291,7 +293,9 @@ export const BeginnerMediaMotorsSection: React.FC = () => {
                   <div className="rounded-xl bg-[#F0F9FF] border border-[#075985]/20 p-3.5 sm:p-4">
                     <p className="text-[11px] font-medium text-[#075985]">Resistor for Each Row</p>
                     <p className="font-mono text-xl font-bold text-[#0C4A6E] mt-0.5">{formatOhms(ledRes.rMain)}</p>
-                    <p className="text-[11px] text-slate-600">Use 1/4W resistor</p>
+                    <p className="text-[11px] text-slate-600">
+                      Use 1/4W{getResistorKitSnap(ledRes.rMain) ? ` · Kit E12: ${getResistorKitSnap(ledRes.rMain)!.e12Label}` : ''}
+                    </p>
                   </div>
                   <div className="rounded-xl bg-white border border-slate-200 p-3.5 sm:p-4">
                     <p className="text-[11px] font-medium text-slate-500">Total Current</p>

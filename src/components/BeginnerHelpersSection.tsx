@@ -21,6 +21,7 @@ import {
   ToggleLeft,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolTabSync } from '../context/ToolFinderContext';
 import {
   BATTERY_PICKS,
   BreadboardHotspot,
@@ -87,6 +88,7 @@ function loadSmokeChecks(): Record<string, boolean> {
 export const BeginnerHelpersSection: React.FC = () => {
   const { isPro } = useExperienceMode();
   const [activeId, setActiveId] = useState<HelperToolId>('breadboard');
+  useToolTabSync('beginner-helpers', setActiveId);
   const [filter, setFilter] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 

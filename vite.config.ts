@@ -20,6 +20,7 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
           'manifest-st-joseph-esp.json',
           'manifest-st-joseph-led.json',
+          'manifest-st-joseph-code.json',
           'st-joseph-esp-192.png',
           'st-joseph-esp-512.png',
           'st-joseph-esp-maskable-512.png',
@@ -70,10 +71,10 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
-          navigateFallbackDenylist: [/^\/api\//, /^\/manifest-/, /^\/st-joseph-(esp|led)/, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/manifest-/, /^\/st-joseph-(esp|led|code)/, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
           runtimeCaching: [
             {
-              urlPattern: /^https?:\/\/[^/]+\/st-joseph-(esp|led)\/?(\?.*)?$/i,
+              urlPattern: /^https?:\/\/[^/]+\/st-joseph-(esp|led|code)\/?(\?.*)?$/i,
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'st-joseph-standalone-pages',

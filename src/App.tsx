@@ -2,39 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { AppView, Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
-import { WeatherStationSpotlight } from './components/WeatherStationSpotlight';
-import { SerialHubSection } from './components/SerialHubSection';
-import { NewsSection } from './components/NewsSection';
-import { ElectronicsLabSection } from './components/ElectronicsLabSection';
-import { PartFinderSection } from './components/PartFinderSection';
-import { BoardPinoutSection } from './components/BoardPinoutSection';
-import { BenchToolsSection } from './components/BenchToolsSection';
-import { PowerBatteriesSection } from './components/PowerBatteriesSection';
-import { PassivesTimingSection } from './components/PassivesTimingSection';
-import { FirmwareMcuSection } from './components/FirmwareMcuSection';
-import { RfPcbSection } from './components/RfPcbSection';
-import { InteractiveBenchSection } from './components/InteractiveBenchSection';
-import { BeginnerGuideSection } from './components/BeginnerGuideSection';
-import { BeginnerMediaMotorsSection } from './components/BeginnerMediaMotorsSection';
-import { BeginnerHelpersSection } from './components/BeginnerHelpersSection';
-import { ProWorkbenchSection } from './components/ProWorkbenchSection';
-import { ExampleCodesSection } from './components/ExampleCodesSection';
-import { CompilersSection } from './components/CompilersSection';
-import { UploadCodeSection } from './components/UploadCodeSection';
-import { StandaloneAppsSection } from './components/StandaloneAppsSection';
+import { WorkspaceShell } from './components/WorkspaceShell';
 import { StandaloneAppIcon, StandaloneAppInstallButton } from './components/StandaloneAppInstall';
-import { ProjectsSection } from './components/ProjectsSection';
-import { CodingDemoSection } from './components/CodingDemoSection';
 import { InteractiveConsoleSection } from './components/InteractiveConsoleSection';
 import { ProjectSimulatorSection } from './components/ProjectSimulatorSection';
 import { HowToMakeSection } from './components/HowToMakeSection';
 import { PortCity2Page } from './components/PortCity2Page';
 import { StJosephAppDemoPage } from './components/StJosephAppDemoPage';
 import { StJosephLedDemoPage } from './components/StJosephLedDemoPage';
+import { StJosephCodePage } from './components/StJosephCodePage';
 import { WeatherStationPage } from './components/WeatherStationPage';
 import { Footer } from './components/Footer';
 import { TrustInfoModal, TrustTab } from './components/TrustInfoModal';
 import { ModePickerModal } from './components/ModePickerModal';
+import { ToolSearchModal } from './components/ToolSearchModal';
+import { useToolFinder } from './context/ToolFinderContext';
 import { InstallStatusBanner, OfflineIndicator, usePWAInstall } from './hooks/usePWAInstall';
 
 function viewFromLocation(): AppView {
@@ -43,6 +25,7 @@ function viewFromLocation(): AppView {
   const hash = window.location.hash;
   if (path === '/st-joseph-esp' || hash.startsWith('#/st-joseph-esp')) return 'st-joseph-esp';
   if (path === '/st-joseph-led' || hash.startsWith('#/st-joseph-led')) return 'st-joseph-led';
+  if (path === '/st-joseph-code' || hash.startsWith('#/st-joseph-code')) return 'st-joseph-code';
   if (hash.startsWith('#/port-city-2')) return 'port-city-2';
   if (hash.startsWith('#/st-joseph-app-demo')) return 'st-joseph-app-demo';
   if (hash.startsWith('#/weather-station')) return 'weather-station';
@@ -54,6 +37,7 @@ export default function App() {
   const [trustModalOpen, setTrustModalOpen] = useState(false);
   const [trustTab, setTrustTab] = useState<TrustTab>('privacy');
   const { installPhase, resetInstallStatus } = usePWAInstall();
+  const { jumpToSection } = useToolFinder();
 
   const openTrustTab = (tab: TrustTab) => {
     setTrustTab(tab);
@@ -87,6 +71,7 @@ export default function App() {
         await Promise.allSettled([
           fetch('/st-joseph-esp', { credentials: 'same-origin' }),
           fetch('/st-joseph-led', { credentials: 'same-origin' }),
+          fetch('/st-joseph-code', { credentials: 'same-origin' }),
         ]);
       })
       .catch(() => {
@@ -115,13 +100,21 @@ export default function App() {
               title: 'St. Joseph LED — Aaron Joseph Electronics',
               appTitle: 'St. Joseph LED',
             }
-          : {
-              manifest: '/manifest.webmanifest',
-              appleIcon: '/apple-touch-icon.png',
-              icon: '/pwa-192x192.png',
-              title: 'Aaron Joseph Electronics — Tools, Serial Hubs & Apps',
-              appTitle: 'Aaron Joseph Electronics',
-            };
+          : view === 'st-joseph-code'
+            ? {
+                manifest: '/manifest-st-joseph-code.json',
+                appleIcon: '/st-joseph-esp-apple.png',
+                icon: '/st-joseph-esp-192.png',
+                title: 'St. Joseph Code — Aaron Joseph Electronics',
+                appTitle: 'St. Joseph Code',
+              }
+            : {
+                manifest: '/manifest.webmanifest',
+                appleIcon: '/apple-touch-icon.png',
+                icon: '/pwa-192x192.png',
+                title: 'Aaron Joseph Electronics — 100+ Tools, Serial Hubs & Apps',
+                appTitle: 'Aaron Joseph Electronics',
+              };
 
     document.title = meta.title;
 
@@ -142,7 +135,7 @@ export default function App() {
 
     const svgIconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
     if (svgIconLink) {
-      if (view === 'st-joseph-esp' || view === 'st-joseph-led') {
+      if (view === 'st-joseph-esp' || view === 'st-joseph-led' || view === 'st-joseph-code') {
         svgIconLink.setAttribute('type', 'image/png');
         svgIconLink.setAttribute('href', meta.icon);
       } else {
@@ -170,10 +163,16 @@ export default function App() {
       window.location.assign('/st-joseph-led');
       return;
     }
+    if (nextView === 'st-joseph-code' && window.location.pathname !== '/st-joseph-code') {
+      // Full page navigation so the server injects the St. Joseph Code standalone manifest natively.
+      window.location.assign('/st-joseph-code');
+      return;
+    }
     if (
       nextView === 'home' &&
       (window.location.pathname === '/st-joseph-esp' ||
-        window.location.pathname === '/st-joseph-led')
+        window.location.pathname === '/st-joseph-led' ||
+        window.location.pathname === '/st-joseph-code')
     ) {
       window.location.assign(anchor ? `/${anchor}` : '/');
       return;
@@ -194,7 +193,7 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (nextView === 'st-joseph-led') {
+    if (nextView === 'st-joseph-led' || nextView === 'st-joseph-code') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -205,16 +204,21 @@ export default function App() {
     }
     if (anchor) {
       window.history.replaceState(null, '', anchor);
-      window.setTimeout(() => {
-        document.querySelector(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 40);
+      jumpToSection(anchor);
     } else {
       window.history.replaceState(null, '', window.location.pathname);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, []);
+  }, [jumpToSection]);
 
-  const isIndependentApp = view === 'st-joseph-esp' || view === 'st-joseph-led';
+  const isIndependentApp =
+    view === 'st-joseph-esp' || view === 'st-joseph-led' || view === 'st-joseph-code';
+  const independentAppName =
+    view === 'st-joseph-esp'
+      ? 'St. Joseph ESP'
+      : view === 'st-joseph-led'
+        ? 'St. Joseph LED'
+        : 'St. Joseph Code';
   const ajeWebsiteUrl = 'https://aaron-joseph-electronics.onrender.com/';
 
   return (
@@ -227,11 +231,11 @@ export default function App() {
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src="/st-joseph-photo.png"
-                alt={view === 'st-joseph-esp' ? 'St. Joseph ESP logo' : 'St. Joseph LED logo'}
+                alt={`${independentAppName} logo`}
                 className="w-7 h-8 object-contain shrink-0"
               />
               <span className="font-serif text-sm sm:text-base font-bold text-[#1F2328] truncate">
-                {view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}
+                {independentAppName}
               </span>
               <span className="hidden sm:inline text-xs font-medium text-slate-500 whitespace-nowrap">
                 · Independent App
@@ -276,28 +280,7 @@ export default function App() {
         {view === 'home' && (
           <>
             <HeroSection onNavigate={navigate} />
-            <WeatherStationSpotlight onOpenWeatherStation={() => navigate('weather-station')} />
-            <SerialHubSection />
-            <ElectronicsLabSection />
-            <PartFinderSection />
-            <BoardPinoutSection />
-            <BenchToolsSection />
-            <BeginnerGuideSection />
-            <BeginnerMediaMotorsSection />
-            <ProWorkbenchSection />
-            <PowerBatteriesSection />
-            <PassivesTimingSection />
-            <FirmwareMcuSection />
-            <RfPcbSection />
-            <InteractiveBenchSection />
-            <BeginnerHelpersSection />
-            <ExampleCodesSection />
-            <CompilersSection />
-            <UploadCodeSection />
-            <StandaloneAppsSection onNavigate={navigate} />
-            <ProjectsSection onNavigate={navigate} />
-            <NewsSection onOpenWeatherStation={() => navigate('weather-station')} />
-            <CodingDemoSection onNavigate={navigate} />
+            <WorkspaceShell onNavigate={navigate} />
           </>
         )}
 
@@ -331,6 +314,7 @@ export default function App() {
         {view === 'port-city-2' && <PortCity2Page />}
         {view === 'st-joseph-app-demo' && <StJosephAppDemoPage />}
         {view === 'st-joseph-led' && <StJosephLedDemoPage />}
+        {view === 'st-joseph-code' && <StJosephCodePage />}
         {view === 'weather-station' && <WeatherStationPage />}
       </main>
 
@@ -340,10 +324,10 @@ export default function App() {
             <span className="inline-flex items-center gap-2 font-serif font-bold text-[#1F2328]">
               <img
                 src="/st-joseph-photo.png"
-                alt={view === 'st-joseph-esp' ? 'St. Joseph ESP logo' : 'St. Joseph LED logo'}
+                alt={`${independentAppName} logo`}
                 className="w-5 h-6 object-contain shrink-0"
               />
-              <span>{view === 'st-joseph-esp' ? 'St. Joseph ESP' : 'St. Joseph LED'}</span>
+              <span>{independentAppName}</span>
             </span>
             <div className="flex flex-wrap items-center gap-4">
               <button
@@ -389,18 +373,13 @@ export default function App() {
         <Footer onNavigate={navigate} />
       )}
       <InstallStatusBanner
-        appName={
-          view === 'st-joseph-esp'
-            ? 'St. Joseph ESP'
-            : view === 'st-joseph-led'
-              ? 'St. Joseph LED'
-              : 'Aaron Joseph Electronics'
-        }
+        appName={isIndependentApp ? independentAppName : 'Aaron Joseph Electronics'}
         phase={installPhase}
         onDismiss={resetInstallStatus}
       />
       <OfflineIndicator />
       <ModePickerModal allowAutoOpen={!isIndependentApp} />
+      <ToolSearchModal onEnsureHome={() => navigate('home')} />
     </div>
   );
 }

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, ChevronDown, Cpu, Github, Menu, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, Columns2, Cpu, Github, LayoutList, Menu, Search, X } from 'lucide-react';
 import { AjeLogo } from './AjeLogo';
 import { OFFICIAL_GITHUB_REPO } from './TrustInfoModal';
 import { PWAInstallButton } from '../hooks/usePWAInstall';
 import { ExperienceMode, useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolFinder } from '../context/ToolFinderContext';
 
-export type AppView = 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'weather-station';
+export type AppView = 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'st-joseph-code' | 'weather-station';
 
 interface NavbarProps {
   activeView: AppView;
@@ -17,6 +18,7 @@ const TOOL_LINKS = [
   { href: '#calculators', label: 'Calculators', detail: 'Ohm, LED, RC & timer math' },
   { href: '#part-finders', label: 'Part Finders', detail: 'Resistor, SMD, IC & I²C lookup' },
   { href: '#pinouts', label: 'Board Pinouts', detail: 'ESP32, S3, NodeMCU, Uno & Pico' },
+  { href: '#wiring-builder', label: 'Safe Pin & Auto-Wiring', detail: 'ESP32, Uno & Pico conflict-free pin builder' },
   { href: '#bench-tools', label: 'Ohm, LED & Power Tools', detail: "Ohm's law, LED, AWG, fuse & BOM" },
   { href: '#beginner-guide', label: 'Beginner Guides', detail: 'Starter builds, errors, meter & safety' },
   { href: '#leds-motors-tools', label: 'LEDs, Audio & Motors', detail: 'Easy RGB, buzzer, servo & relay helpers' },
@@ -47,6 +49,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
   const toolsRef = useRef<HTMLDivElement>(null);
   const desktopMenuRef = useRef<HTMLDivElement>(null);
   const { mode, setMode, showOpeningScreen, setShowOpeningScreen, openModePicker } = useExperienceMode();
+  const { openSearch, jumpToSection, layoutStyle, setLayoutStyle } = useToolFinder();
 
   const visibleToolLinks = TOOL_LINKS.filter((item) => {
     if (
@@ -96,9 +99,11 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
   }, [toolsOpen, desktopMenuOpen]);
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    e.preventDefault();
     if (activeView !== 'home') {
-      e.preventDefault();
       onNavigate('home', href);
+    } else {
+      jumpToSection(href);
     }
     setToolsOpen(false);
     setMobileMenuOpen(false);
@@ -182,6 +187,17 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={openSearch}
+            aria-label="Find any tool (Ctrl+K)"
+            title="Find any tool (Ctrl+K)"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 bg-[#F8FAFC] hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Search className="w-3.5 h-3.5 text-[#075985]" aria-hidden="true" />
+            <span className="hidden sm:inline">Find Tool</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onNavigate('st-joseph-esp')}
             className="hidden lg:inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-[#1F2328] hover:bg-[#075985] rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
@@ -254,6 +270,41 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
                 )}
 
                 <div className="border-t border-slate-100 pt-1.5 px-1 space-y-1.5">
+                  <div className="px-1.5 py-1 space-y-1">
+                    <span className="block text-[11px] font-semibold text-slate-500">Page Layout</span>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLayoutStyle('workbench');
+                          setDesktopMenuOpen(false);
+                        }}
+                        className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                          layoutStyle === 'workbench'
+                            ? 'bg-[#075985] text-white border-[#075985]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Columns2 className="w-3 h-3" aria-hidden="true" />
+                        <span>Workbench</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLayoutStyle('tabbed');
+                          setDesktopMenuOpen(false);
+                        }}
+                        className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                          layoutStyle === 'tabbed'
+                            ? 'bg-[#075985] text-white border-[#075985]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <LayoutList className="w-3 h-3" aria-hidden="true" />
+                        <span>Tabbed</span>
+                      </button>
+                    </div>
+                  </div>
                   <div className="flex items-center justify-between gap-2 px-1.5 py-1">
                     <span className="text-xs font-semibold text-slate-700">Opening Screen</span>
                     <button
@@ -345,6 +396,38 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
                   </button>
                 );
               })}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => {
+                  setLayoutStyle('workbench');
+                  setMobileMenuOpen(false);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border transition-colors whitespace-nowrap ${
+                  layoutStyle === 'workbench'
+                    ? 'bg-[#1F2328] text-white border-[#1F2328]'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                <Columns2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Workbench Layout</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLayoutStyle('tabbed');
+                  setMobileMenuOpen(false);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border transition-colors whitespace-nowrap ${
+                  layoutStyle === 'tabbed'
+                    ? 'bg-[#1F2328] text-white border-[#1F2328]'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                <LayoutList className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Tabbed Layout</span>
+              </button>
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2 mt-1 px-1">
               <div className="space-y-0.5">

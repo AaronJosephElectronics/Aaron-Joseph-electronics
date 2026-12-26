@@ -50,7 +50,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             <div>
               <p className="text-sm font-bold text-[#1F2328]">Aaron Joseph Electronics</p>
               <p className="text-xs text-slate-500">
-                Electronics guides, calculators, serial hubs, example code &amp; projects
+                100+ electronics tools, guides, serial hubs, example code &amp; projects
               </p>
             </div>
           </div>
@@ -163,6 +163,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             </a>
             <a href="#/st-joseph-led" onClick={(e) => go(e, 'st-joseph-led')} className="hover:text-[#075985] font-medium">
               St. Joseph LED
+            </a>
+            <a href="#/st-joseph-code" onClick={(e) => go(e, 'st-joseph-code')} className="hover:text-[#075985] font-medium">
+              St. Joseph Code
             </a>
             <a href="#/weather-station" onClick={(e) => go(e, 'weather-station')} className="hover:text-[#075985] font-medium">
               Weather Station

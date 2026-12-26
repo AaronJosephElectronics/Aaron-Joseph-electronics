@@ -23,6 +23,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
+import { useToolTabSync } from '../context/ToolFinderContext';
 import {
   CAP_VOLTAGE_CODES,
   calcPwmStats,
@@ -143,6 +144,7 @@ const RAIL_PRESET_LOADS = [
 
 export const InteractiveBenchSection: React.FC = () => {
   const [activeId, setActiveId] = useState<BenchUtilId>('tone');
+  useToolTabSync('interactive-bench', setActiveId);
   const [filter, setFilter] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 

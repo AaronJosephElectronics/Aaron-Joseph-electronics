@@ -16,7 +16,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
-import { formatOhms } from './proToolsMath';
+import { useToolTabSync } from '../context/ToolFinderContext';
+import { formatOhms, getResistorKitSnap } from './proToolsMath';
 import {
   AWG_OHM_PER_METER,
   calcAdjustableRegulator,
@@ -76,6 +77,7 @@ function num(raw: string, fallback: number): number {
 export const PowerBatteriesSection: React.FC = () => {
   const { isBeginner } = useExperienceMode();
   const [activeId, setActiveId] = useState<PowerToolId>('solar');
+  useToolTabSync('power-tools', setActiveId);
   const [filter, setFilter] = useState('');
 
   const filteredTools = useMemo(() => {
@@ -602,7 +604,9 @@ export const PowerBatteriesSection: React.FC = () => {
                 <div className="rounded-xl bg-[#F0F9FF] border border-[#075985]/20 p-3.5 sm:p-4">
                   <p className="text-[11px] font-medium text-[#075985]">Best Standard R2 (E24)</p>
                   <p className="font-mono text-xl font-bold text-[#0C4A6E] mt-0.5">{formatOhms(regResult.r2E24)}</p>
-                  <p className="text-[11px] text-slate-600">Exact: {formatOhms(regResult.r2Exact)}</p>
+                  <p className="text-[11px] text-slate-600">
+                    Exact: {formatOhms(regResult.r2Exact)} · E12 kit: {getResistorKitSnap(regResult.r2Exact)?.e12Label ?? '—'}
+                  </p>
                 </div>
                 <div className="rounded-xl bg-white border border-slate-200 p-3.5 sm:p-4">
                   <p className="text-[11px] font-medium text-slate-500">Actual Vout</p>
@@ -753,7 +757,9 @@ export const PowerBatteriesSection: React.FC = () => {
                     <div className="rounded-xl bg-[#F0F9FF] border border-[#075985]/20 p-3.5 sm:p-4">
                       <p className="text-[11px] font-medium text-[#075985]">Series Resistor (Rs)</p>
                       <p className="font-mono text-xl font-bold text-[#0C4A6E] mt-0.5">{formatOhms(zResult.rsE24)}</p>
-                      <p className="text-[11px] text-slate-600">Max safe: {formatOhms(zResult.rsMax)}</p>
+                      <p className="text-[11px] text-slate-600">
+                        Max safe: {formatOhms(zResult.rsMax)} · E12 kit: {getResistorKitSnap(zResult.rsE24)?.e12Label ?? '—'}
+                      </p>
                     </div>
                     <div className="rounded-xl bg-white border border-slate-200 p-3.5 sm:p-4">
                       <p className="text-[11px] font-medium text-slate-500">Rs Rating (2× margin)</p>

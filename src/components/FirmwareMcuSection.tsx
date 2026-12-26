@@ -19,6 +19,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
+import { useToolTabSync } from '../context/ToolFinderContext';
 import {
   bitmapToCArray,
   calcEsp32DeepSleep,
@@ -90,6 +91,7 @@ function num(raw: string, fallback: number): number {
 export const FirmwareMcuSection: React.FC = () => {
   const { isBeginner } = useExperienceMode();
   const [activeId, setActiveId] = useState<FirmwareToolId>('ledc');
+  useToolTabSync('firmware-tools', setActiveId);
   const [filter, setFilter] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
