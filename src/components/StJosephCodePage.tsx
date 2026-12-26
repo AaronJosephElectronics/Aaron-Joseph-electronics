@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { StandaloneAppIcon, StandaloneAppInstallButton } from './StandaloneAppInstall';
 import { LightCodeEditor } from './LightCodeEditor';
+import { MicropythonFirmwareGuide } from './MicropythonFirmwareGuide';
 import { useSerialHub } from '../context/SerialHubContext';
 import {
   ARDUINO_PRESETS,
@@ -686,6 +687,7 @@ export const StJosephCodePage: React.FC = () => {
         addSystemLog(`St. Joseph Code uploaded ${pyFilename} via Wi-Fi OTA`, 'wifi');
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Wi-Fi OTA upload failed.';
+        setUploadProgress(0);
         setUploadError(msg);
         setConsoleLogs((prev) => [...prev.slice(-80), `Error: ${sanitizeSerialText(msg)}`]);
       } finally {
@@ -722,6 +724,7 @@ export const StJosephCodePage: React.FC = () => {
       addSystemLog(`St. Joseph Code uploaded ${pyFilename} via USB OTG`, 'usb');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'USB OTG upload failed.';
+      setUploadProgress(0);
       setUploadError(msg);
       setConsoleLogs((prev) => [...prev.slice(-80), `Error: ${sanitizeSerialText(msg)}`]);
     } finally {
@@ -755,7 +758,11 @@ export const StJosephCodePage: React.FC = () => {
 
     for (const file of picked) {
       if (!file.name.toLowerCase().endsWith('.bin')) {
-        errors.push(`Skipped "${file.name}" — only .bin firmware files are safe to flash here.`);
+        errors.push(
+          file.name.toLowerCase().endsWith('.ino')
+            ? `"${file.name}" is an Arduino source file (.ino), not a compiled .bin firmware image. Flash a MicroPython .bin from the links above once (then open your .ino in the IDE tab), or export a .bin via Arduino IDE (Sketch → Export Compiled Binary).`
+            : `Skipped "${file.name}" — only .bin firmware files are safe to flash here.`
+        );
         continue;
       }
       if (file.size > MAX_BIN_BYTES) {
@@ -1369,15 +1376,36 @@ export const StJosephCodePage: React.FC = () => {
               {bottomPane === 'output' ? (
                 <div className="p-3.5 sm:p-4 bg-white space-y-2.5">
                   {uploadError && (
-                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-2">
-                      <span>{uploadError}</span>
-                      <button
-                        type="button"
-                        onClick={handleDownloadIno}
-                        className="font-semibold text-[#075985] underline"
-                      >
-                        Save .ino File
-                      </button>
+                    <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-2.5">
+                      <p className="leading-relaxed">{uploadError}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {/micropython|\.bin|repl/i.test(uploadError) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFlashTransport('otg');
+                              setDefaultOffsetHex(
+                                activeSketch.board === 'esp32s3' || activeSketch.board === 'esp32c3'
+                                  ? '0x0'
+                                  : '0x1000'
+                              );
+                              setViewMode('flasher');
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-md bg-[#075985] hover:bg-[#0C4A6E] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
+                          >
+                            <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Open .bin Flasher (Get MicroPython)</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleDownloadIno}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-slate-50 border border-slate-300 px-3 py-1.5 text-xs font-semibold text-[#075985] transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Save .ino File</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                   {uploadSuccess && (
@@ -1813,6 +1841,13 @@ export const StJosephCodePage: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {flashTransport === 'otg' && (
+              <MicropythonFirmwareGuide
+                selectedOffset={defaultOffsetHex}
+                onSelectOffset={setDefaultOffsetHex}
+              />
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">

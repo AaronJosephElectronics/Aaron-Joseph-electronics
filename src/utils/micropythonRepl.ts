@@ -95,6 +95,10 @@ class ReplTransportHelper {
     this.buffer = '';
   }
 
+  getBufferPreview(): string {
+    return this.buffer.replace(/[^\x20-\x7E\r\n]/g, '').trim().slice(0, 140);
+  }
+
   async writeBytes(bytes: Uint8Array) {
     const writer = this.port.writable?.getWriter();
     if (!writer) throw new Error('USB port is not writable.');
@@ -163,18 +167,46 @@ export async function uploadMicropythonMainPy(options: MicropythonUploadOptions)
     options.onLog(`Connected to ${label} at 115200 baud`);
     options.onProgress(15);
 
-    // Interrupt any running user loop (Ctrl+C twice) and enter Raw REPL (Ctrl+A)
-    helper.clearBuffer();
-    await helper.writeText('\r\x03\x03');
-    await new Promise((r) => setTimeout(r, 150));
-    helper.clearBuffer();
-    await helper.writeText('\r\x01');
+    // Give the ESP32 a moment to finish booting after USB open, then try Raw REPL up to 2 times.
+    let replReady = false;
+    let lastPreview = '';
 
-    try {
-      await helper.waitFor('raw REPL; CTRL-B to exit', 2800);
-    } catch {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      if (attempt === 1) {
+        options.onLog('Waiting for MicroPython REPL prompt (Ctrl+C, Ctrl+A)...');
+        await new Promise((r) => setTimeout(r, 350));
+      } else {
+        options.onLog('Retrying MicroPython handshake...');
+        await new Promise((r) => setTimeout(r, 500));
+      }
+
+      helper.clearBuffer();
+      await helper.writeText('\r\x03\x03');
+      await new Promise((r) => setTimeout(r, 250));
+      const interruptPreview = helper.getBufferPreview();
+      if (interruptPreview) lastPreview = interruptPreview;
+
+      helper.clearBuffer();
+      await helper.writeText('\r\x01');
+
+      try {
+        await helper.waitFor('raw REPL; CTRL-B to exit', attempt === 1 ? 2600 : 3000);
+        replReady = true;
+        break;
+      } catch {
+        const rawPreview = helper.getBufferPreview();
+        if (rawPreview) lastPreview = rawPreview;
+      }
+    }
+
+    if (!replReady) {
+      if (lastPreview) {
+        options.onLog(`Board replied with: "${lastPreview}"`);
+      } else {
+        options.onLog('Board sent no MicroPython REPL response (it is likely running Arduino C++ or factory firmware).');
+      }
       throw new Error(
-        'ESP32 did not answer in MicroPython REPL mode. If this board currently has Arduino C++ firmware, flash a MicroPython .bin once using the ESP32 Web Flasher tab first.'
+        'This browser sends converted .ino code to ESP32 via MicroPython (it cannot compile raw .ino C++ inside Chrome). Your board did not answer in MicroPython mode. Either (1) flash the free MicroPython .bin ONCE using the .bin Flasher below (then .ino sketches upload directly), OR (2) tap "Save .ino" to upload natively in ArduinoDroid / Arduino IDE.'
       );
     }
 

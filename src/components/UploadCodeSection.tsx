@@ -25,6 +25,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { LightCodeEditor } from './LightCodeEditor';
+import { MicropythonFirmwareGuide } from './MicropythonFirmwareGuide';
 import { StandaloneAppInstallButton } from './StandaloneAppInstall';
 import { useExperienceMode } from '../context/ExperienceModeContext';
 import { useSerialHub } from '../context/SerialHubContext';
@@ -335,6 +336,7 @@ export const UploadCodeSection: React.FC = () => {
         addSystemLog(`Uploaded ${targetPyFile} via Wi-Fi OTA`, 'wifi');
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Wi-Fi OTA upload failed.';
+        setReplProgress(0);
         setReplError(msg);
         pushReplLog(`Error: ${sanitizeSerialText(msg)}`);
       } finally {
@@ -374,6 +376,7 @@ export const UploadCodeSection: React.FC = () => {
       addSystemLog(`Uploaded ${targetPyFile} via USB OTG`, 'usb');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed.';
+      setReplProgress(0);
       setReplError(msg);
       pushReplLog(`Error: ${msg}`);
     } finally {
@@ -402,7 +405,19 @@ export const UploadCodeSection: React.FC = () => {
   const processBinFileList = (picked: File[]) => {
     if (picked.length === 0) return;
 
-    const guessedEntries: FlashFileEntry[] = picked.map((file, idx) => {
+    const validFiles = picked.filter((file) => file.name.toLowerCase().endsWith('.bin'));
+    const skippedIno = picked.find((file) => file.name.toLowerCase().endsWith('.ino'));
+    if (validFiles.length === 0) {
+      setFlashError(
+        skippedIno
+          ? `"${skippedIno.name}" is an Arduino source file (.ino), not a compiled .bin firmware image. Download a MicroPython .bin above (1-time setup) or export a .bin from Arduino IDE (Sketch → Export Compiled Binary).`
+          : 'Only compiled .bin firmware files can be flashed here.'
+      );
+      return;
+    }
+
+    setFlashError('');
+    const guessedEntries: FlashFileEntry[] = validFiles.map((file, idx) => {
       const lower = file.name.toLowerCase();
       let addr = defaultOffsetHex;
       if (lower.includes('bootloader')) addr = '0x1000';
@@ -897,24 +912,33 @@ export const UploadCodeSection: React.FC = () => {
               </div>
 
               {replError && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-2">
-                  <span>{replError}</span>
-                  <div className="flex flex-wrap items-center gap-3">
-                    {isPro && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('flasher')}
-                        className="font-semibold text-[#075985] underline"
-                      >
-                        Open .bin Flasher
-                      </button>
-                    )}
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-2.5">
+                  <p className="leading-relaxed">{replError}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('pro');
+                        setFlashTransport('otg');
+                        setDefaultOffsetHex(
+                          selectedBoardId === 'esp32s3' || selectedBoardId === 'esp32c3'
+                            ? '0x0'
+                            : '0x1000'
+                        );
+                        setActiveTab('flasher');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#075985] hover:bg-[#0C4A6E] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
+                    >
+                      <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Open .bin Flasher (Get MicroPython)</span>
+                    </button>
                     <button
                       type="button"
                       onClick={handleDownloadIno}
-                      className="font-semibold text-[#075985] underline"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-slate-50 border border-slate-300 px-3 py-1.5 text-xs font-semibold text-[#075985] transition-colors"
                     >
-                      Save .ino
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Save .ino</span>
                     </button>
                   </div>
                 </div>
@@ -1202,7 +1226,14 @@ export const UploadCodeSection: React.FC = () => {
 
         {/* ===================== PRO MORE TOOL 2: ESP32 .BIN WEB FLASHER ===================== */}
         {isPro && activeTab === 'flasher' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="space-y-5">
+            {flashTransport === 'otg' && (
+              <MicropythonFirmwareGuide
+                selectedOffset={defaultOffsetHex}
+                onSelectOffset={setDefaultOffsetHex}
+              />
+            )}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-6 space-y-5">
               <div className="space-y-3">
                 <div>
@@ -1501,6 +1532,7 @@ export const UploadCodeSection: React.FC = () => {
                 </div>
               )}
             </div>
+          </div>
           </div>
         )}
 
