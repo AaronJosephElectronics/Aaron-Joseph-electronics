@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
@@ -675,6 +677,505 @@ async function startServer() {
     }
   });
 
+  // ---- Optional Free GitHub Actions ESP32 .ino -> .bin Cloud Compiler ----
+  const CLOUD_COMPILE_BOARDS: Record<string, { fqbn: string; defaultOffset: string }> = {
+    esp32: { fqbn: 'esp32:esp32:esp32', defaultOffset: '0x0' },
+    esp32s3: { fqbn: 'esp32:esp32:esp32s3', defaultOffset: '0x0' },
+    esp32c3: { fqbn: 'esp32:esp32:esp32c3', defaultOffset: '0x0' },
+  };
+
+  interface CloudCompileJobRecord {
+    jobId: string;
+    boardId: 'esp32' | 'esp32s3' | 'esp32c3';
+    sketchName: string;
+    createdAt: number;
+    runId?: string;
+    flashOffset?: string;
+  }
+
+  const cloudCompileJobs = new Map<string, CloudCompileJobRecord>();
+  const cloudCompileLimiter = createRateLimiter({
+    windowMs: 2 * 60 * 1000,
+    maxRequests: 6,
+    message: 'Too many cloud compile requests. Please wait a minute before compiling again.',
+  });
+
+  function getCloudCompileEnv() {
+    const token = (process.env.GITHUB_COMPILE_TOKEN || '').trim();
+    const repo = (process.env.GITHUB_COMPILE_REPO || '').trim();
+    const workflow = (process.env.GITHUB_COMPILE_WORKFLOW || 'compile-esp32.yml').trim();
+    const ref = (process.env.GITHUB_COMPILE_REF || 'main').trim();
+
+    const validRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
+    const validWorkflow = /^[A-Za-z0-9_.-]+\.ya?ml$/.test(workflow);
+    const validRef = /^[A-Za-z0-9_./-]{1,100}$/.test(ref) && !ref.includes('..');
+
+    return {
+      configured: Boolean(token && validRepo && validWorkflow && validRef),
+      token,
+      repo: validRepo ? repo : '',
+      workflow: validWorkflow ? workflow : 'compile-esp32.yml',
+      ref: validRef ? ref : 'main',
+    };
+  }
+
+  function isAllowedArtifactUrl(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+      ) {
+        return false;
+      }
+      return (
+        host.endsWith('.githubusercontent.com') ||
+        host.endsWith('.github.com') ||
+        host.endsWith('.blob.core.windows.net')
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function extractBinFromZip(zipBuf: Buffer): { name: string; bytes: Buffer; offset: string } {
+    const MAX_UNCOMPRESSED_BIN = 16 * 1024 * 1024;
+    // Locate End of Central Directory (0x06054b50) — works cleanly with streaming ZIP descriptors
+    const minPos = Math.max(0, zipBuf.length - 65557);
+    let eocdOffset = -1;
+    for (let i = zipBuf.length - 22; i >= minPos; i--) {
+      if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+        eocdOffset = i;
+        break;
+      }
+    }
+    if (eocdOffset === -1) {
+      throw new Error('Downloaded artifact is not a valid ZIP archive.');
+    }
+
+    const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
+    const cdOffset = zipBuf.readUInt32LE(eocdOffset + 16);
+    if (cdOffset >= zipBuf.length) {
+      throw new Error('ZIP central directory is out of bounds.');
+    }
+
+    let pos = cdOffset;
+    for (let idx = 0; idx < totalEntries && pos + 46 <= zipBuf.length; idx++) {
+      if (zipBuf.readUInt32LE(pos) !== 0x02014b50) break;
+      const method = zipBuf.readUInt16LE(pos + 10);
+      const compSize = zipBuf.readUInt32LE(pos + 20);
+      const uncompSize = zipBuf.readUInt32LE(pos + 24);
+      const nameLen = zipBuf.readUInt16LE(pos + 28);
+      const extraLen = zipBuf.readUInt16LE(pos + 30);
+      const commentLen = zipBuf.readUInt16LE(pos + 32);
+      const localOffset = zipBuf.readUInt32LE(pos + 42);
+
+      const entryName = zipBuf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+      pos += 46 + nameLen + extraLen + commentLen;
+
+      const baseName = path.posix.basename(entryName.replace(/\\/g, '/'));
+      if (!baseName.toLowerCase().endsWith('.bin') || entryName.includes('__MACOSX')) {
+        continue;
+      }
+      if (uncompSize === 0 || uncompSize > MAX_UNCOMPRESSED_BIN || compSize > 20 * 1024 * 1024) {
+        throw new Error('Compiled .bin exceeds safety size limits.');
+      }
+      if (localOffset + 30 > zipBuf.length || zipBuf.readUInt32LE(localOffset) !== 0x04034b50) {
+        throw new Error('Invalid local ZIP file header.');
+      }
+      const localNameLen = zipBuf.readUInt16LE(localOffset + 26);
+      const localExtraLen = zipBuf.readUInt16LE(localOffset + 28);
+      const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+      const dataEnd = dataStart + compSize;
+      if (dataEnd > zipBuf.length) {
+        throw new Error('Truncated ZIP entry.');
+      }
+
+      const compSlice = zipBuf.subarray(dataStart, dataEnd);
+      let rawBytes: Buffer;
+      if (method === 0) {
+        rawBytes = Buffer.from(compSlice);
+      } else if (method === 8) {
+        rawBytes = zlib.inflateRawSync(compSlice, { maxOutputLength: MAX_UNCOMPRESSED_BIN });
+      } else {
+        throw new Error(`Unsupported ZIP compression method (${method}).`);
+      }
+
+      const isMerged = baseName.toLowerCase().includes('.merged.') ||
+        (rawBytes.length > 0x1000 && rawBytes[0] === 0xff && rawBytes[0x1000] === 0xe9);
+      const hasValidMagic = rawBytes[0] === 0xe9 || (rawBytes.length > 0x1000 && rawBytes[0x1000] === 0xe9);
+      if (!hasValidMagic) {
+        throw new Error('Extracted file did not pass ESP32 firmware header verification (0xE9).');
+      }
+
+      const safeFileName = baseName.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64) || 'firmware.bin';
+      return {
+        name: safeFileName,
+        bytes: rawBytes,
+        offset: isMerged ? '0x0' : '0x10000',
+      };
+    }
+
+    throw new Error('No compiled .bin file was found inside the GitHub Actions artifact.');
+  }
+
+  function trimCloudJobs() {
+    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+    for (const [key, job] of cloudCompileJobs) {
+      if (job.createdAt < cutoff) cloudCompileJobs.delete(key);
+    }
+    while (cloudCompileJobs.size > 200) {
+      const oldest = cloudCompileJobs.keys().next().value;
+      if (!oldest) break;
+      cloudCompileJobs.delete(oldest);
+    }
+  }
+
+  function ghHeaders(token: string) {
+    return {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'AaronJosephElectronics-CloudCompile/1.0',
+    };
+  }
+
+  app.get('/api/cloud-compile/config', (_req, res) => {
+    const env = getCloudCompileEnv();
+    res.json({
+      configured: env.configured,
+      repo: env.configured ? env.repo : null,
+      workflow: env.workflow,
+    });
+  });
+
+  app.post('/api/cloud-compile/start', cloudCompileLimiter, async (req, res) => {
+    const env = getCloudCompileEnv();
+    if (!env.configured) {
+      res.status(503).json({
+        error:
+          'Cloud compiler is not linked yet. Set GITHUB_COMPILE_REPO and GITHUB_COMPILE_TOKEN in Settings → Secrets.',
+      });
+      return;
+    }
+
+    const rawBoardId = cleanTextParam(req.body?.boardId, 16).toLowerCase();
+    const boardMeta = CLOUD_COMPILE_BOARDS[rawBoardId];
+    if (!boardMeta) {
+      res.status(400).json({ error: 'Only ESP32, ESP32-S3, and ESP32-C3 are supported for cloud compile.' });
+      return;
+    }
+
+    const sketchCode = typeof req.body?.sketchCode === 'string' ? req.body.sketchCode : '';
+    if (!sketchCode.trim()) {
+      res.status(400).json({ error: 'Sketch code cannot be empty.' });
+      return;
+    }
+    if (Buffer.byteLength(sketchCode, 'utf8') > 36 * 1024) {
+      res.status(400).json({ error: 'Sketch is too large (maximum 36 KB for free GitHub Actions dispatch).' });
+      return;
+    }
+
+    const rawName = cleanTextParam(req.body?.sketchName, 40).replace(/\.ino$/i, '');
+    const sketchName = rawName.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'sketch';
+    const jobId = crypto.randomUUID();
+    const sketchB64 = Buffer.from(sketchCode, 'utf8').toString('base64');
+
+    try {
+      const dispatchUrl = `https://api.github.com/repos/${env.repo}/actions/workflows/${encodeURIComponent(
+        env.workflow
+      )}/dispatches`;
+      const ghRes = await fetch(dispatchUrl, {
+        method: 'POST',
+        signal: AbortSignal.timeout(12000),
+        headers: {
+          ...ghHeaders(env.token),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ref: env.ref,
+          inputs: {
+            job_id: jobId,
+            sketch_name: sketchName,
+            fqbn: boardMeta.fqbn,
+            sketch_b64: sketchB64,
+          },
+        }),
+      });
+
+      if (!ghRes.ok) {
+        const errBody = await ghRes.text().catch(() => '');
+        console.error('GitHub dispatch failed:', ghRes.status, errBody.slice(0, 240));
+        res.status(502).json({
+          error:
+            ghRes.status === 404
+              ? `Could not find workflow "${env.workflow}" in ${env.repo}. Check that .github/workflows/compile-esp32.yml exists on branch "${env.ref}".`
+              : ghRes.status === 401 || ghRes.status === 403
+                ? 'GitHub rejected the compile token. Check that GITHUB_COMPILE_TOKEN has Actions (Read & Write) permission on the repo.'
+                : `GitHub Actions returned HTTP ${ghRes.status}.`,
+        });
+        return;
+      }
+
+      trimCloudJobs();
+      cloudCompileJobs.set(jobId, {
+        jobId,
+        boardId: rawBoardId as 'esp32' | 'esp32s3' | 'esp32c3',
+        sketchName,
+        createdAt: Date.now(),
+        flashOffset: boardMeta.defaultOffset,
+      });
+
+      res.json({
+        jobId,
+        boardId: rawBoardId,
+        flashOffset: boardMeta.defaultOffset,
+        sketchName,
+      });
+    } catch (err) {
+      console.error('Cloud compile start error:', err);
+      res.status(502).json({ error: 'Could not reach GitHub Actions right now. Please try again.' });
+    }
+  });
+
+  app.get('/api/cloud-compile/status/:jobId', publicApiLimiter, async (req, res) => {
+    const env = getCloudCompileEnv();
+    if (!env.configured) {
+      res.status(503).json({ error: 'Cloud compiler is not configured.' });
+      return;
+    }
+
+    const jobId = cleanTextParam(req.params.jobId, 64);
+    if (!/^[0-9a-fA-F-]{8,64}$/.test(jobId)) {
+      res.status(400).json({ error: 'Invalid compile job ID.' });
+      return;
+    }
+
+    const job = cloudCompileJobs.get(jobId);
+
+    try {
+      const runsUrl = `https://api.github.com/repos/${env.repo}/actions/workflows/${encodeURIComponent(
+        env.workflow
+      )}/runs?event=workflow_dispatch&per_page=25`;
+      const ghRes = await fetch(runsUrl, {
+        signal: AbortSignal.timeout(10000),
+        headers: ghHeaders(env.token),
+      });
+      if (!ghRes.ok) {
+        res.status(502).json({ error: `Could not read workflow status (HTTP ${ghRes.status}).` });
+        return;
+      }
+
+      const data = (await ghRes.json()) as {
+        workflow_runs?: Array<{
+          id: number;
+          name?: string;
+          display_title?: string;
+          status?: string;
+          conclusion?: string | null;
+          html_url?: string;
+        }>;
+      };
+
+      const matched = (data.workflow_runs || []).find(
+        (r) =>
+          (r.name && r.name.includes(jobId)) ||
+          (r.display_title && r.display_title.includes(jobId))
+      );
+
+      if (!matched) {
+        res.json({
+          jobId,
+          status: 'queued',
+          conclusion: null,
+          runId: null,
+          htmlUrl: null,
+          artifactReady: false,
+          flashOffset: job?.flashOffset || '0x0',
+          message: 'Waiting for free GitHub Actions runner to pick up the sketch...',
+        });
+        return;
+      }
+
+      const runIdStr = String(matched.id);
+      if (job) job.runId = runIdStr;
+
+      if (matched.status !== 'completed') {
+        res.json({
+          jobId,
+          status: matched.status === 'in_progress' ? 'in_progress' : 'queued',
+          conclusion: null,
+          runId: runIdStr,
+          htmlUrl: matched.html_url || null,
+          artifactReady: false,
+          flashOffset: job?.flashOffset || '0x0',
+          message:
+            matched.status === 'in_progress'
+              ? 'Compiling real ESP32 C++ with arduino-cli on GitHub Actions...'
+              : 'Queued on GitHub Actions runner...',
+        });
+        return;
+      }
+
+      if (matched.conclusion !== 'success') {
+        res.json({
+          jobId,
+          status: 'completed',
+          conclusion: matched.conclusion || 'failure',
+          runId: runIdStr,
+          htmlUrl: matched.html_url || null,
+          artifactReady: false,
+          flashOffset: job?.flashOffset || '0x0',
+          message: `Compile finished with "${matched.conclusion || 'failure'}". Open the build log link to inspect the exact C++ error.`,
+        });
+        return;
+      }
+
+      const artifactsUrl = `https://api.github.com/repos/${env.repo}/actions/runs/${runIdStr}/artifacts`;
+      const artRes = await fetch(artifactsUrl, {
+        signal: AbortSignal.timeout(10000),
+        headers: ghHeaders(env.token),
+      });
+      const artJson = artRes.ok
+        ? ((await artRes.json()) as { artifacts?: Array<{ name: string; expired?: boolean }> })
+        : { artifacts: [] };
+      const targetArtifact = (artJson.artifacts || []).find(
+        (a) => a.name === `esp32-bin-${jobId}` && !a.expired
+      );
+
+      res.json({
+        jobId,
+        status: 'completed',
+        conclusion: 'success',
+        runId: runIdStr,
+        htmlUrl: matched.html_url || null,
+        artifactReady: Boolean(targetArtifact),
+        flashOffset: job?.flashOffset || '0x0',
+        message: targetArtifact
+          ? 'Build complete! Ready to flash or download.'
+          : 'Build succeeded, waiting briefly for artifact to finalize...',
+      });
+    } catch (err) {
+      console.error('Cloud compile status error:', err);
+      res.status(502).json({ error: 'Could not check GitHub Actions build status.' });
+    }
+  });
+
+  app.get('/api/cloud-compile/download/:jobId', publicApiLimiter, async (req, res) => {
+    const env = getCloudCompileEnv();
+    if (!env.configured) {
+      res.status(503).json({ error: 'Cloud compiler is not configured.' });
+      return;
+    }
+
+    const jobId = cleanTextParam(req.params.jobId, 64);
+    if (!/^[0-9a-fA-F-]{8,64}$/.test(jobId)) {
+      res.status(400).json({ error: 'Invalid compile job ID.' });
+      return;
+    }
+
+    try {
+      let runId = cloudCompileJobs.get(jobId)?.runId;
+      if (!runId) {
+        const runsUrl = `https://api.github.com/repos/${env.repo}/actions/workflows/${encodeURIComponent(
+          env.workflow
+        )}/runs?event=workflow_dispatch&per_page=25`;
+        const runsRes = await fetch(runsUrl, {
+          signal: AbortSignal.timeout(10000),
+          headers: ghHeaders(env.token),
+        });
+        if (runsRes.ok) {
+          const runsData = (await runsRes.json()) as {
+            workflow_runs?: Array<{ id: number; name?: string; display_title?: string }>;
+          };
+          const matched = (runsData.workflow_runs || []).find(
+            (r) =>
+              (r.name && r.name.includes(jobId)) ||
+              (r.display_title && r.display_title.includes(jobId))
+          );
+          if (matched) runId = String(matched.id);
+        }
+      }
+
+      if (!runId || !/^\d{1,20}$/.test(runId)) {
+        res.status(404).json({ error: 'Could not find that finished build run.' });
+        return;
+      }
+
+      const artifactsUrl = `https://api.github.com/repos/${env.repo}/actions/runs/${runId}/artifacts`;
+      const artRes = await fetch(artifactsUrl, {
+        signal: AbortSignal.timeout(10000),
+        headers: ghHeaders(env.token),
+      });
+      if (!artRes.ok) {
+        res.status(502).json({ error: 'Could not list compiled artifacts.' });
+        return;
+      }
+
+      const artData = (await artRes.json()) as {
+        artifacts?: Array<{ name: string; archive_download_url?: string; expired?: boolean }>;
+      };
+      const target = (artData.artifacts || []).find(
+        (a) => a.name === `esp32-bin-${jobId}` && !a.expired && a.archive_download_url
+      );
+      if (!target?.archive_download_url || !isAllowedArtifactUrl(target.archive_download_url)) {
+        res.status(404).json({ error: 'Compiled .bin artifact is not available or expired.' });
+        return;
+      }
+
+      const redirectRes = await fetch(target.archive_download_url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(12000),
+        headers: ghHeaders(env.token),
+      });
+
+      let zipRes: Response;
+      if (redirectRes.status >= 300 && redirectRes.status < 400) {
+        const location = redirectRes.headers.get('location') || '';
+        if (!isAllowedArtifactUrl(location)) {
+          res.status(502).json({ error: 'Rejected unexpected artifact redirect host.' });
+          return;
+        }
+        zipRes = await fetch(location, { signal: AbortSignal.timeout(25000) });
+      } else {
+        zipRes = redirectRes;
+      }
+
+      if (!zipRes.ok) {
+        res.status(502).json({ error: `Could not download artifact archive (HTTP ${zipRes.status}).` });
+        return;
+      }
+
+      const contentLen = Number(zipRes.headers.get('content-length') || '0');
+      if (contentLen > 20 * 1024 * 1024) {
+        res.status(502).json({ error: 'Artifact archive exceeds 20 MB safety limit.' });
+        return;
+      }
+
+      const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+      if (zipBuf.length > 20 * 1024 * 1024) {
+        res.status(502).json({ error: 'Artifact archive exceeds 20 MB safety limit.' });
+        return;
+      }
+
+      const extracted = extractBinFromZip(zipBuf);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${extracted.name}"`);
+      res.setHeader('X-Filename', extracted.name);
+      res.setHeader('X-Flash-Offset', extracted.offset);
+      res.send(extracted.bytes);
+    } catch (err) {
+      console.error('Cloud compile download error:', err);
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to extract compiled .bin firmware.',
+      });
+    }
+  });
+
   const STANDALONE_HTML_OVERRIDES: Record<
     string,
     {
@@ -712,9 +1213,9 @@ async function startServer() {
       appleIcon: '/st-joseph-code-apple.png',
       icon: '/st-joseph-code-192.png',
       socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-code-512.png',
-      title: 'St. Joseph Code — Aaron Joseph Electronics',
+      title: 'St. Joseph Code — Code, Compile & Upload to ESP32 via Phone OTG (No Ads)',
       description:
-        'St. Joseph Code by Aaron Joseph Electronics: zero-ad, unlimited Arduino & ESP32 coding app with hardware pin safety checks, USB OTG & Wi-Fi OTA upload, .bin flasher, and Serial Monitor.',
+        'Code, compile, and upload to ESP32 from your phone via USB OTG. No ads, no upload limits — includes real arduino-cli cloud compiling, .bin flashing, Wi-Fi OTA, pin safety checks, and live Serial Monitor.',
       appTitle: 'St. Joseph Code',
     },
   };

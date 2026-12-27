@@ -57,6 +57,12 @@ export const MicropythonFirmwareGuide: React.FC<MicropythonFirmwareGuideProps> =
             <code className="rounded bg-white px-1 border border-sky-200">.bin</code> file, or tap{' '}
             <strong>Save .ino</strong> and upload directly in ArduinoDroid / Arduino IDE.
           </p>
+          <p className="text-slate-700">
+            <strong>Tip after switching from Arduino:</strong> Check{' '}
+            <strong>Erase entire flash</strong> once when flashing MicroPython so old Arduino
+            partitions don&apos;t block boot, then tap the board&apos;s <strong>EN/RST</strong>{' '}
+            button once after flashing finishes.
+          </p>
         </div>
       </div>
 

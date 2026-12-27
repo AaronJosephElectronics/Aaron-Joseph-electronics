@@ -58,6 +58,7 @@ import {
   uploadMicropythonViaWebReplOta,
   validateOtaTargetUrl,
 } from '../utils/wifiOtaUploader';
+import { CloudCompilePanel } from './CloudCompilePanel';
 
 interface SavedSketch {
   id: string;
@@ -897,6 +898,46 @@ export const StJosephCodePage: React.FC = () => {
     }
   };
 
+  const handleCompiledBinReady = async (file: File, flashOffset: string, autoFlash: boolean) => {
+    const entry: FlashFileEntry = {
+      id: `cloud-${Date.now()}`,
+      file,
+      addressHex: flashOffset,
+    };
+    setFlashTransport('otg');
+    setDefaultOffsetHex(flashOffset);
+    setFlashFiles([entry]);
+    setFlashError('');
+    setFlashDoneChip('');
+    setFlashLogs([`Loaded cloud-compiled "${file.name}" at offset ${flashOffset}.`]);
+
+    if (!autoFlash) return;
+
+    setFlashProgress({ fileIndex: 0, totalFiles: 1, percent: 0 });
+    setFlashBusy(true);
+    try {
+      if (usbConnected) {
+        await disconnectUsb();
+      }
+      const chipName = await flashEsp32FirmwareBins({
+        files: [entry],
+        baudRate: flashBaud,
+        eraseAll: false,
+        usbMode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        onLog: (line) => setFlashLogs((prev) => [...prev.slice(-100), sanitizeSerialText(line)]),
+        onProgress: (info) => setFlashProgress(info),
+      });
+      setFlashDoneChip(chipName);
+      addSystemLog(`St. Joseph Code flashed cloud-compiled ${file.name} to ${chipName}`, 'usb');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Flashing failed.';
+      setFlashError(msg);
+      setFlashLogs((prev) => [...prev.slice(-100), `Error: ${sanitizeSerialText(msg)}`]);
+    } finally {
+      setFlashBusy(false);
+    }
+  };
+
   const handleSendSerial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!serialInput.trim()) return;
@@ -915,13 +956,13 @@ export const StJosephCodePage: React.FC = () => {
             <StandaloneAppIcon app="code" size="sm" />
             <div className="space-y-0.5 min-w-0">
               <p className="text-xs font-semibold text-[#075985]">
-                Original Standalone App · Zero Ads · Unlimited Sketches &amp; Uploads
+                No Ads · No Upload Limits · Phone USB OTG &amp; Wi-Fi OTA
               </p>
               <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#1F2328] tracking-normal">
                 St. Joseph Code
               </h1>
               <p className="text-xs sm:text-sm text-slate-600">
-                Free, offline-ready Arduino &amp; ESP32 coding workspace with built-in pin safety shield &amp; Serial Monitor.
+                Code, compile &amp; upload to ESP32 from your phone via OTG — with real cloud C++ compiling (arduino-cli), .bin flashing, pin safety checks &amp; Serial Monitor.
               </p>
             </div>
           </div>
@@ -1393,7 +1434,7 @@ export const StJosephCodePage: React.FC = () => {
                             className="inline-flex items-center gap-1.5 rounded-md bg-[#075985] hover:bg-[#0C4A6E] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
                           >
                             <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Open .bin Flasher (Get MicroPython)</span>
+                            <span>Open Cloud Compile / .bin Flasher</span>
                           </button>
                         )}
                         <button
@@ -1840,6 +1881,15 @@ export const StJosephCodePage: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            <CloudCompilePanel
+              sketchCode={activeSketch.code}
+              sketchName={activeSketch.name}
+              boardId={activeSketch.board}
+              onCompiledBinReady={(file, offset, autoFlash) => {
+                void handleCompiledBinReady(file, offset, autoFlash);
+              }}
+            />
 
             {flashTransport === 'otg' && (
               <MicropythonFirmwareGuide

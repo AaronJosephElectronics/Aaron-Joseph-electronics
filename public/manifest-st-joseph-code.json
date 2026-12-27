@@ -2,7 +2,7 @@
   "id": "/st-joseph-code",
   "name": "St. Joseph Code",
   "short_name": "St. Joseph Code",
-  "description": "St. Joseph Code standalone coding app by Aaron Joseph Electronics — zero ads, unlimited sketches, safety checks, USB OTG & Wi-Fi OTA upload.",
+  "description": "Code, compile, and upload to ESP32 from your phone via USB OTG. No ads, no upload limits — real arduino-cli cloud compiling, .bin flashing, Wi-Fi OTA, pin safety checks, and Serial Monitor.",
   "theme_color": "#FFFFFF",
   "background_color": "#FFFFFF",
   "display": "standalone",

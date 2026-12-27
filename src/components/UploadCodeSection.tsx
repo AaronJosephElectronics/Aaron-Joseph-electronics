@@ -50,6 +50,7 @@ import {
   uploadMicropythonViaWebReplOta,
   validateOtaTargetUrl,
 } from '../utils/wifiOtaUploader';
+import { CloudCompilePanel } from './CloudCompilePanel';
 
 type UploadWorkspaceTab = 'ide' | 'converter' | 'flasher' | 'links';
 
@@ -528,6 +529,47 @@ export const UploadCodeSection: React.FC = () => {
     }
   };
 
+  const handleCompiledBinReady = async (file: File, flashOffset: string, autoFlash: boolean) => {
+    const entry: FlashFileEntry = {
+      id: `cloud-${Date.now()}`,
+      file,
+      addressHex: flashOffset,
+    };
+    setFlashTransport('otg');
+    setDefaultOffsetHex(flashOffset);
+    setFlashFiles([entry]);
+    setFlashError('');
+    setFlashDoneChip('');
+    setFlashLogs([`Loaded cloud-compiled "${file.name}" at offset ${flashOffset}.`]);
+
+    if (!autoFlash) return;
+
+    setFlashProgress({ fileIndex: 0, totalFiles: 1, percent: 0 });
+    setFlashBusy(true);
+    try {
+      if (usbConnected) {
+        setFlashLogs((prev) => [...prev, 'Closing active Serial Monitor link before flashing...']);
+        await disconnectUsb();
+      }
+      const chipName = await flashEsp32FirmwareBins({
+        files: [entry],
+        baudRate: flashBaud,
+        eraseAll: false,
+        usbMode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        onLog: (line) => setFlashLogs((prev) => [...prev.slice(-100), line]),
+        onProgress: (info) => setFlashProgress(info),
+      });
+      setFlashDoneChip(chipName);
+      addSystemLog(`Flashed cloud-compiled ${file.name} to ${chipName}`, 'usb');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Flashing failed.';
+      setFlashError(msg);
+      setFlashLogs((prev) => [...prev.slice(-100), `Error: ${msg}`]);
+    } finally {
+      setFlashBusy(false);
+    }
+  };
+
   const PRO_MORE_OPTIONS: Array<{ id: UploadWorkspaceTab; label: string; desc: string }> = [
     { id: 'ide', label: 'Arduino IDE Editor', desc: 'Simple toolbar, Verify & 1-click Upload' },
     { id: 'converter', label: 'MicroPython Studio (main.py)', desc: 'Full C++ → Python converter & REPL controls' },
@@ -930,7 +972,7 @@ export const UploadCodeSection: React.FC = () => {
                       className="inline-flex items-center gap-1.5 rounded-md bg-[#075985] hover:bg-[#0C4A6E] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
                     >
                       <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Open .bin Flasher (Get MicroPython)</span>
+                      <span>Open Cloud Compile / .bin Flasher</span>
                     </button>
                     <button
                       type="button"
@@ -1227,6 +1269,14 @@ export const UploadCodeSection: React.FC = () => {
         {/* ===================== PRO MORE TOOL 2: ESP32 .BIN WEB FLASHER ===================== */}
         {isPro && activeTab === 'flasher' && (
           <div className="space-y-5">
+            <CloudCompilePanel
+              sketchCode={cppCode}
+              sketchName={sketchFilename}
+              boardId={selectedBoardId}
+              onCompiledBinReady={(file, offset, autoFlash) => {
+                void handleCompiledBinReady(file, offset, autoFlash);
+              }}
+            />
             {flashTransport === 'otg' && (
               <MicropythonFirmwareGuide
                 selectedOffset={defaultOffsetHex}

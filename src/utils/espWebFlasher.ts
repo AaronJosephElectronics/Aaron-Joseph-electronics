@@ -261,7 +261,9 @@ export async function flashEsp32FirmwareBins(options: EspFlashOptions): Promise<
 
     options.onLog('Flash verified! Resetting board...');
     await loader.after('hard_reset');
-    options.onLog(`Successfully flashed ${parsedEntries.length} file(s) onto ${chipName}!`);
+    options.onLog(
+      `Successfully flashed ${parsedEntries.length} file(s) onto ${chipName}! If your board does not reboot on its own, press its EN/RST button once (or replug USB) before clicking Upload OTG.`
+    );
     return chipName;
   } finally {
     try {
