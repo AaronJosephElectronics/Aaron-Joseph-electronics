@@ -5,11 +5,15 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
+  Cloud,
   Copy,
   Download,
+  ExternalLink,
   FileCode2,
   Flame,
   FolderOpen,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -24,6 +28,7 @@ import {
   Usb,
   Wifi,
   X,
+  XCircle,
 } from 'lucide-react';
 import { StandaloneAppIcon, StandaloneAppInstallButton } from './StandaloneAppInstall';
 import { LightCodeEditor } from './LightCodeEditor';
@@ -59,6 +64,17 @@ import {
   validateOtaTargetUrl,
 } from '../utils/wifiOtaUploader';
 import { CloudCompilePanel } from './CloudCompilePanel';
+import {
+  buildAiErrorReport,
+  CloudCompileStep,
+  downloadCloudCompileBinary,
+  getCloudCompileConfig,
+  isCloudCompileBoardSupported,
+  parseCompilerErrors,
+  ParsedCodeIssue,
+  pollCloudCompileStatus,
+  startCloudCompile,
+} from '../utils/cloudCompileClient';
 
 interface SavedSketch {
   id: string;
@@ -357,9 +373,32 @@ export const StJosephCodePage: React.FC = () => {
   const [pyOverride, setPyOverride] = useState<string | null>(null);
   const [targetPyFile, setTargetPyFile] = useState<'main.py' | 'boot.py'>('main.py');
 
-  // Built-in Serial Monitor input
+  // Built-in Serial Monitor input & Output drawer state
   const [serialInput, setSerialInput] = useState('');
   const serialBottomRef = useRef<HTMLDivElement | null>(null);
+  const consoleBottomRef = useRef<HTMLDivElement | null>(null);
+  const [outputOpen, setOutputOpen] = useState(true);
+  const [jumpToLine, setJumpToLine] = useState<{ line: number; seq: number } | null>(null);
+  const [copiedErrorForAi, setCopiedErrorForAi] = useState(false);
+  const [copiedConsoleLog, setCopiedConsoleLog] = useState(false);
+
+  // Inline GitHub Actions real .ino -> .bin compile state (right on the code screen!)
+  const [cloudConfigured, setCloudConfigured] = useState<boolean | null>(null);
+  const [cloudState, setCloudState] = useState<'idle' | 'starting' | 'polling' | 'ready' | 'failed'>('idle');
+  const [cloudElapsedSec, setCloudElapsedSec] = useState(0);
+  const [cloudSteps, setCloudSteps] = useState<CloudCompileStep[]>([]);
+  const [cloudRunUrl, setCloudRunUrl] = useState<string | null>(null);
+  const [cloudIssues, setCloudIssues] = useState<ParsedCodeIssue[]>([]);
+  const [latestCloudBin, setLatestCloudBin] = useState<{
+    file: File;
+    flashOffset: string;
+    compiledAt: string;
+  } | null>(null);
+  const cloudPollTimerRef = useRef<number | null>(null);
+  const cloudClockTimerRef = useRef<number | null>(null);
+  const cloudStartedAtRef = useRef<number>(0);
+  const cloudSeenStepsRef = useRef<Map<string, string>>(new Map());
+  const cloudLogsAppendedRef = useRef<boolean>(false);
 
   // Pro .bin Flasher state (USB OTG + Wi-Fi HTTP OTA) with signature tracking
   const [flashTransport, setFlashTransport] = useState<'otg' | 'ota'>('otg');
@@ -400,10 +439,32 @@ export const StJosephCodePage: React.FC = () => {
   }, [moreOpen]);
 
   useEffect(() => {
-    if (bottomPane === 'serial') {
+    if (bottomPane === 'serial' && outputOpen) {
       serialBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [serialLogs, bottomPane]);
+  }, [serialLogs, bottomPane, outputOpen]);
+
+  useEffect(() => {
+    if (bottomPane === 'output' && outputOpen && consoleBottomRef.current) {
+      consoleBottomRef.current.scrollTop = consoleBottomRef.current.scrollHeight;
+    }
+  }, [consoleLogs, bottomPane, outputOpen]);
+
+  useEffect(() => {
+    let active = true;
+    getCloudCompileConfig()
+      .then((cfg) => {
+        if (active) setCloudConfigured(cfg.configured);
+      })
+      .catch(() => {
+        if (active) setCloudConfigured(false);
+      });
+    return () => {
+      active = false;
+      if (cloudPollTimerRef.current !== null) window.clearTimeout(cloudPollTimerRef.current);
+      if (cloudClockTimerRef.current !== null) window.clearInterval(cloudClockTimerRef.current);
+    };
+  }, []);
 
   const currentBoard =
     IDE_BOARDS.find((b) => b.id === activeSketch.board) ?? IDE_BOARDS[0];
@@ -616,22 +677,364 @@ export const StJosephCodePage: React.FC = () => {
     }
   };
 
+  const clearCloudTimers = () => {
+    if (cloudPollTimerRef.current !== null) {
+      window.clearTimeout(cloudPollTimerRef.current);
+      cloudPollTimerRef.current = null;
+    }
+    if (cloudClockTimerRef.current !== null) {
+      window.clearInterval(cloudClockTimerRef.current);
+      cloudClockTimerRef.current = null;
+    }
+  };
+
+  const formatElapsedShort = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const pushIdeConsoleLine = (line: string) => {
+    setConsoleLogs((prev) => [...prev.slice(-180), sanitizeSerialText(line)]);
+  };
+
+  const activeIssues: ParsedCodeIssue[] = useMemo(() => {
+    const verifyIssues: ParsedCodeIssue[] = (verifyReport?.diagnostics || [])
+      .filter((d) => (d.level === 'error' || d.level === 'warn') && typeof d.line === 'number' && d.line > 0)
+      .map((d) => ({
+        level: d.level === 'error' ? 'error' : 'warn',
+        line: d.line!,
+        message: d.message,
+        source: 'verify' as const,
+      }));
+    const seen = new Set<string>();
+    const merged: ParsedCodeIssue[] = [];
+    for (const issue of [...cloudIssues, ...verifyIssues]) {
+      const key = `${issue.level}:${issue.line}:${issue.message}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(issue);
+      }
+    }
+    return merged.sort((a, b) => (a.level === b.level ? a.line - b.line : a.level === 'error' ? -1 : 1));
+  }, [cloudIssues, verifyReport]);
+
+  const editorErrorLines = useMemo(
+    () => activeIssues.filter((i) => i.level === 'error').map((i) => i.line),
+    [activeIssues]
+  );
+  const editorWarningLines = useMemo(
+    () => activeIssues.filter((i) => i.level === 'warn').map((i) => i.line),
+    [activeIssues]
+  );
+
+  const handleJumpToProblemLine = (line: number) => {
+    setJumpToLine((prev) => ({ line, seq: (prev?.seq ?? 0) + 1 }));
+  };
+
+  const handleCopyErrorForAi = async () => {
+    const text = buildAiErrorReport({
+      boardLabel: currentBoard.label,
+      sketchName: activeSketch.name,
+      issues: activeIssues,
+      logs: uploadError ? [...consoleLogs, `Upload Error: ${uploadError}`] : consoleLogs,
+      code: activeSketch.code,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedErrorForAi(true);
+      window.setTimeout(() => setCopiedErrorForAi(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleCopyConsoleLog = async () => {
+    try {
+      await navigator.clipboard.writeText(consoleLogs.join('\n'));
+      setCopiedConsoleLog(true);
+      window.setTimeout(() => setCopiedConsoleLog(false), 1600);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleDownloadLatestCloudBin = () => {
+    if (!latestCloudBin) return;
+    const url = URL.createObjectURL(latestCloudBin.file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = latestCloudBin.file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleInlineFlashCompiledBin = async (file: File, flashOffset: string) => {
+    setBottomPane('output');
+    setOutputOpen(true);
+    setUploadError('');
+    setUploadSuccess('');
+    setUploadBusy(true);
+    setUploadProgress(2);
+    const entry: FlashFileEntry = {
+      id: `inline-cloud-${Date.now()}`,
+      file,
+      addressHex: flashOffset,
+    };
+    setFlashFiles([entry]);
+    setDefaultOffsetHex(flashOffset);
+    pushIdeConsoleLine(`--- Flashing "${file.name}" via USB OTG (offset ${flashOffset}) ---`);
+    try {
+      if (usbConnected) {
+        pushIdeConsoleLine('Pausing Serial Monitor cleanly to release USB port...');
+        await disconnectUsb();
+      }
+      const chipName = await flashEsp32FirmwareBins({
+        files: [entry],
+        baudRate: flashBaud,
+        eraseAll: false,
+        usbMode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        onLog: (line) => pushIdeConsoleLine(line),
+        onProgress: (info) => setUploadProgress(info.percent),
+      });
+      setUploadProgress(100);
+      setFlashDoneChip(chipName);
+      setUploadSuccess(`Done uploading "${file.name}" to ${chipName} via USB OTG!`);
+      pushIdeConsoleLine(`✓ Done uploading "${file.name}" to ${chipName}!`);
+      addSystemLog(`St. Joseph Code flashed ${file.name} via USB OTG`, 'usb');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'USB OTG flash failed.';
+      setUploadProgress(0);
+      setUploadError(msg);
+      pushIdeConsoleLine(`ERROR: ${msg}`);
+    } finally {
+      setUploadBusy(false);
+    }
+  };
+
+  const handleInlineCloudCompile = async () => {
+    clearCloudTimers();
+    setBottomPane('output');
+    setOutputOpen(true);
+    setUploadError('');
+    setUploadSuccess('');
+    setCloudIssues([]);
+    setCloudSteps([]);
+    setCloudRunUrl(null);
+    setCloudElapsedSec(0);
+    cloudSeenStepsRef.current = new Map();
+    cloudLogsAppendedRef.current = false;
+
+    const report = verifyArduinoSketch(activeSketch.code, activeSketch.board);
+    setVerifyReport(report);
+
+    if (!isCloudCompileBoardSupported(activeSketch.board)) {
+      setCloudState('failed');
+      setUploadError('Online .bin compiling currently supports ESP32, ESP32-S3, and ESP32-C3 boards.');
+      setConsoleLogs([
+        'ERROR: Switch the target board to ESP32, ESP32-S3, or ESP32-C3 to compile a .bin online.',
+      ]);
+      return;
+    }
+
+    if (!report.passed) {
+      setCloudState('failed');
+      setUploadError('Fix the highlighted problem line(s) below before compiling.');
+      setConsoleLogs([
+        `Pre-compile check on "${activeSketch.name}" (${currentBoard.label}):`,
+        ...report.diagnostics.map((d) =>
+          d.level === 'error'
+            ? `ERROR: ${d.line ? `Line ${d.line}: ` : ''}${d.message}`
+            : d.level === 'warn'
+              ? `WARNING: ${d.line ? `Line ${d.line}: ` : ''}${d.message}`
+              : d.message
+        ),
+      ]);
+      const firstErrLine = report.diagnostics.find((d) => d.level === 'error' && d.line)?.line;
+      if (firstErrLine) handleJumpToProblemLine(firstErrLine);
+      return;
+    }
+
+    if (cloudConfigured === false) {
+      setCloudState('idle');
+      setViewMode('flasher');
+      return;
+    }
+
+    setCloudState('starting');
+    cloudStartedAtRef.current = Date.now();
+    setConsoleLogs([
+      `[00:00] Starting real Arduino compile for "${activeSketch.name}" (${currentBoard.label})...`,
+      `[00:00] Sending sketch (${new Blob([activeSketch.code]).size} bytes) to GitHub Online Compiler...`,
+    ]);
+
+    cloudClockTimerRef.current = window.setInterval(() => {
+      setCloudElapsedSec(Math.floor((Date.now() - cloudStartedAtRef.current) / 1000));
+    }, 1000);
+
+    const logTimed = (line: string) => {
+      const sec = Math.max(0, Math.floor((Date.now() - cloudStartedAtRef.current) / 1000));
+      pushIdeConsoleLine(`[${formatElapsedShort(sec)}] ${line}`);
+    };
+
+    try {
+      const started = await startCloudCompile({
+        sketchCode: activeSketch.code,
+        boardId: activeSketch.board,
+        sketchName: activeSketch.name,
+      });
+      setCloudState('polling');
+      logTimed(`Queued on GitHub Actions (job ${started.jobId.slice(0, 8)}). Waiting for runner...`);
+
+      const pollOnce = async (attempt: number) => {
+        try {
+          const st = await pollCloudCompileStatus(started.jobId);
+          if (st.htmlUrl) setCloudRunUrl(st.htmlUrl);
+
+          if (Array.isArray(st.steps) && st.steps.length > 0) {
+            setCloudSteps(st.steps);
+            for (const step of st.steps) {
+              const key = `${step.status}:${step.conclusion || ''}`;
+              if (cloudSeenStepsRef.current.get(step.name) !== key) {
+                cloudSeenStepsRef.current.set(step.name, key);
+                if (step.status === 'in_progress') {
+                  logTimed(`▸ ${step.name}...`);
+                } else if (step.status === 'completed') {
+                  const mark = step.conclusion === 'success' ? '✓' : step.conclusion === 'skipped' ? '–' : '✕';
+                  logTimed(`${mark} ${step.name} (${step.conclusion || 'done'})`);
+                }
+              }
+            }
+          }
+
+          if (
+            st.status === 'completed' &&
+            !cloudLogsAppendedRef.current &&
+            Array.isArray(st.compilerLogs) &&
+            st.compilerLogs.length > 0
+          ) {
+            cloudLogsAppendedRef.current = true;
+            const parsed = parseCompilerErrors(st.compilerLogs);
+            if (parsed.length > 0) {
+              setCloudIssues(parsed);
+              const firstErr = parsed.find((p) => p.level === 'error');
+              if (firstErr) handleJumpToProblemLine(firstErr.line);
+            }
+            setConsoleLogs((prev) => [
+              ...prev.slice(-100),
+              '--- arduino-cli compiler output ---',
+              ...st.compilerLogs!.slice(-90).map((l) => sanitizeSerialText(l)),
+              '-----------------------------------',
+            ]);
+          }
+
+          if (st.status === 'completed') {
+            if (st.conclusion === 'success' && st.artifactReady) {
+              logTimed('Downloading verified .bin firmware...');
+              const downloaded = await downloadCloudCompileBinary(started.jobId);
+              clearCloudTimers();
+              const compiledAt = new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              });
+              setLatestCloudBin({
+                file: downloaded.file,
+                flashOffset: downloaded.flashOffset,
+                compiledAt,
+              });
+              setFlashFiles([
+                {
+                  id: `cloud-${Date.now()}`,
+                  file: downloaded.file,
+                  addressHex: downloaded.flashOffset,
+                },
+              ]);
+              setDefaultOffsetHex(downloaded.flashOffset);
+              setCloudState('ready');
+              const kb = Math.max(1, Math.round(downloaded.file.size / 1024));
+              logTimed(
+                `✓ Done compiling! "${downloaded.file.name}" (${kb} KB · offset ${downloaded.flashOffset} · 0xE9 OK)`
+              );
+              setUploadSuccess(
+                `Compiled "${downloaded.file.name}" (${kb} KB)! Tap "Flash USB OTG" below to upload it straight to your ESP32.`
+              );
+              return;
+            }
+            if (st.conclusion === 'success' && !st.artifactReady) {
+              cloudPollTimerRef.current = window.setTimeout(() => {
+                void pollOnce(attempt + 1);
+              }, 3500);
+              return;
+            }
+            clearCloudTimers();
+            setCloudState('failed');
+            const errMsg = st.message || 'Compilation failed. Check the highlighted line(s) and output below.';
+            setUploadError(errMsg);
+            logTimed(`ERROR: ${errMsg}`);
+            return;
+          }
+
+          if (attempt >= 90) {
+            clearCloudTimers();
+            setCloudState('failed');
+            setUploadError('Timed out waiting for the build runner after 7.5 minutes.');
+            logTimed('ERROR: Timed out waiting for GitHub Actions runner.');
+            return;
+          }
+
+          cloudPollTimerRef.current = window.setTimeout(() => {
+            void pollOnce(attempt + 1);
+          }, 4500);
+        } catch (err) {
+          if (attempt >= 90) {
+            clearCloudTimers();
+            setCloudState('failed');
+            const msg = err instanceof Error ? err.message : 'Lost connection while polling build.';
+            setUploadError(msg);
+            logTimed(`ERROR: ${msg}`);
+            return;
+          }
+          cloudPollTimerRef.current = window.setTimeout(() => {
+            void pollOnce(attempt + 1);
+          }, 5500);
+        }
+      };
+
+      cloudPollTimerRef.current = window.setTimeout(() => {
+        void pollOnce(1);
+      }, 3500);
+    } catch (err) {
+      clearCloudTimers();
+      setCloudState('failed');
+      const msg = err instanceof Error ? err.message : 'Could not start online compile.';
+      setUploadError(msg);
+      logTimed(`ERROR: ${msg}`);
+    }
+  };
+
   const handleVerify = (): SketchVerifyReport => {
     const report = verifyArduinoSketch(activeSketch.code, activeSketch.board);
     setVerifyReport(report);
+    setCloudIssues([]);
     setBottomPane('output');
+    setOutputOpen(true);
     setUploadError('');
     setUploadSuccess('');
     setConsoleLogs([
       `Safety & Syntax Check on "${activeSketch.name}" (${currentBoard.label}):`,
       ...report.diagnostics.map((d) =>
         d.level === 'error'
-          ? `ERROR: ${d.message}`
+          ? `ERROR: ${d.line ? `Line ${d.line}: ` : ''}${d.message}`
           : d.level === 'warn'
-            ? `WARNING: ${d.message}`
+            ? `WARNING: ${d.line ? `Line ${d.line}: ` : ''}${d.message}`
             : d.message
       ),
     ]);
+    const firstErr = report.diagnostics.find((d) => d.level === 'error' && d.line);
+    if (firstErr?.line) handleJumpToProblemLine(firstErr.line);
     return report;
   };
 
@@ -1108,11 +1511,29 @@ export const StJosephCodePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleVerify}
-                  disabled={uploadBusy}
+                  disabled={uploadBusy || cloudState === 'starting' || cloudState === 'polling'}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#1F2328] bg-white hover:bg-emerald-50 border border-slate-300 rounded-lg whitespace-nowrap shrink-0"
                 >
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
                   <span>Verify</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleInlineCloudCompile()}
+                  disabled={uploadBusy || cloudState === 'starting' || cloudState === 'polling'}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  {cloudState === 'starting' || cloudState === 'polling' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Cloud className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {cloudState === 'starting' || cloudState === 'polling'
+                      ? `Compiling ${formatElapsedShort(cloudElapsedSec)}`
+                      : 'Compile .bin'}
+                  </span>
                 </button>
 
                 <div className="inline-flex items-center p-0.5 bg-slate-200/80 rounded-lg border border-slate-300 shrink-0" role="group" aria-label="Upload connection method">
@@ -1145,7 +1566,7 @@ export const StJosephCodePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleUpload(false)}
-                  disabled={uploadBusy}
+                  disabled={uploadBusy || cloudState === 'starting' || cloudState === 'polling'}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#075985] hover:bg-[#0C4A6E] disabled:opacity-60 rounded-lg whitespace-nowrap shrink-0"
                 >
                   {uploadBusy ? (
@@ -1195,11 +1616,42 @@ export const StJosephCodePage: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setBottomPane((prev) => (prev === 'serial' ? 'output' : 'serial'))
-                  }
+                  onClick={() => {
+                    if (bottomPane === 'output' && outputOpen) {
+                      setOutputOpen(false);
+                    } else {
+                      setBottomPane('output');
+                      setOutputOpen(true);
+                    }
+                  }}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 ${
-                    bottomPane === 'serial'
+                    bottomPane === 'output' && outputOpen
+                      ? editorErrorLines.length > 0
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-[#075985] text-white border-[#075985]'
+                      : editorErrorLines.length > 0
+                        ? 'bg-rose-50 text-rose-700 border-rose-300'
+                        : 'bg-white text-[#1F2328] border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <FileCode2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    Output{editorErrorLines.length > 0 ? ` (${editorErrorLines.length})` : ''}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (bottomPane === 'serial' && outputOpen) {
+                      setOutputOpen(false);
+                    } else {
+                      setBottomPane('serial');
+                      setOutputOpen(true);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 ${
+                    bottomPane === 'serial' && outputOpen
                       ? 'bg-[#075985] text-white border-[#075985]'
                       : 'bg-white text-[#075985] border-[#075985]/35 hover:bg-[#F0F9FF]'
                   }`}
@@ -1355,12 +1807,16 @@ export const StJosephCodePage: React.FC = () => {
             <LightCodeEditor
               ariaLabel="St. Joseph Code sketch editor"
               value={activeSketch.code}
+              errorLines={editorErrorLines}
+              warningLines={editorWarningLines}
+              jumpToLine={jumpToLine}
               onChange={(nextVal) => {
                 const inspected = inspectTextPayloadSecurity(nextVal);
                 if (inspected.blockedReason) return;
                 updateActiveSketch({ code: inspected.cleanText });
                 setPyOverride(null);
                 if (verifyReport) setVerifyReport(null);
+                if (cloudIssues.length > 0) setCloudIssues([]);
               }}
               rows={16}
             />
@@ -1374,26 +1830,43 @@ export const StJosephCodePage: React.FC = () => {
               </div>
             )}
 
-            {/* Light Bottom Drawer: Output Console | Built-in Live Serial Monitor */}
+            {/* ArduinoDroid-style Collapsible Output Bar & Live Compile/Upload Console */}
             <div className="bg-[#F8FAFC] border-t border-slate-200">
               <div className="bg-[#F1F5F9] px-3 sm:px-4 py-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
-                    onClick={() => setBottomPane('output')}
-                    className={`px-3 py-1 text-xs font-semibold rounded-md border transition-colors ${
-                      bottomPane === 'output'
+                    onClick={() => {
+                      if (bottomPane === 'output' && outputOpen) {
+                        setOutputOpen(false);
+                      } else {
+                        setBottomPane('output');
+                        setOutputOpen(true);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap ${
+                      bottomPane === 'output' && outputOpen
                         ? 'bg-white text-[#1F2328] border-slate-300 shadow-2xs'
                         : 'border-transparent text-slate-600 hover:text-[#1F2328]'
                     }`}
                   >
-                    Output Console
+                    <span>
+                      Output{editorErrorLines.length > 0 ? ` (${editorErrorLines.length} err)` : ''}
+                    </span>
+                    {bottomPane === 'output' && outputOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setBottomPane('serial')}
-                    className={`px-3 py-1 text-xs font-semibold rounded-md border transition-colors ${
-                      bottomPane === 'serial'
+                    onClick={() => {
+                      setBottomPane('serial');
+                      setOutputOpen(true);
+                    }}
+                    className={`px-3 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap ${
+                      bottomPane === 'serial' && outputOpen
                         ? 'bg-white text-[#075985] border-slate-300 shadow-2xs'
                         : 'border-transparent text-slate-600 hover:text-[#1F2328]'
                     }`}
@@ -1402,23 +1875,190 @@ export const StJosephCodePage: React.FC = () => {
                   </button>
                 </div>
 
-                {bottomPane === 'output' && verifyReport && (
+                <div className="flex items-center gap-2 min-w-0">
                   <span
-                    className={`text-xs font-semibold ${
-                      verifyReport.passed ? 'text-emerald-700' : 'text-rose-700'
+                    className={`text-[11px] font-mono font-semibold truncate max-w-[240px] sm:max-w-[380px] ${
+                      cloudState === 'starting' || cloudState === 'polling'
+                        ? 'text-[#075985]'
+                        : uploadBusy
+                          ? 'text-[#075985]'
+                          : editorErrorLines.length > 0 || uploadError
+                            ? 'text-rose-700'
+                            : cloudState === 'ready' || verifyReport?.passed
+                              ? 'text-emerald-700'
+                              : 'text-slate-600'
                     }`}
                   >
-                    {verifyReport.summary}
+                    {cloudState === 'starting' || cloudState === 'polling'
+                      ? `Compiling ${formatElapsedShort(cloudElapsedSec)}...`
+                      : uploadBusy
+                        ? `Uploading ${uploadProgress}%...`
+                        : editorErrorLines.length > 0
+                          ? `Error on Line ${editorErrorLines[0]}`
+                          : latestCloudBin
+                            ? `Ready: ${latestCloudBin.file.name}`
+                            : verifyReport
+                              ? verifyReport.summary
+                              : 'Ready'}
                   </span>
-                )}
+
+                  {outputOpen && bottomPane === 'output' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyConsoleLog()}
+                      className="inline-flex items-center gap-1 rounded bg-white hover:bg-slate-50 border border-slate-300 px-2 py-0.5 text-[11px] font-semibold text-slate-700 whitespace-nowrap"
+                    >
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      <span>{copiedConsoleLog ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {bottomPane === 'output' ? (
+              {outputOpen && (bottomPane === 'output' ? (
                 <div className="p-3.5 sm:p-4 bg-white space-y-2.5">
+                  {/* Live GitHub Actions compile step strip right on the code screen */}
+                  {cloudSteps.length > 0 && (
+                    <div className="rounded-lg bg-[#F8FAFC] border border-slate-200 px-2.5 py-2 flex flex-wrap gap-1.5">
+                      {cloudSteps.map((step) => {
+                        const doneOk = step.status === 'completed' && step.conclusion === 'success';
+                        const doneErr =
+                          step.status === 'completed' &&
+                          step.conclusion &&
+                          step.conclusion !== 'success' &&
+                          step.conclusion !== 'skipped';
+                        const running = step.status === 'in_progress';
+                        return (
+                          <span
+                            key={step.name}
+                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                              doneOk
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : doneErr
+                                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                                  : running
+                                    ? 'bg-[#F0F9FF] border-sky-300 text-[#075985]'
+                                    : 'bg-white border-slate-200 text-slate-500'
+                            }`}
+                          >
+                            {doneOk ? (
+                              <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            ) : doneErr ? (
+                              <XCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            ) : running ? (
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+                            ) : null}
+                            <span>{step.name}</span>
+                          </span>
+                        );
+                      })}
+                      {cloudRunUrl && (
+                        <a
+                          href={cloudRunUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold text-[#075985] hover:underline"
+                        >
+                          <span>Full GitHub log</span>
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Clickable Problem Line Cards + Copy Error for AI / Web */}
+                  {activeIssues.length > 0 && (
+                    <div className="rounded-lg bg-rose-50/80 border border-rose-200 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-rose-900">
+                          Problem lines found — tap a line to jump straight to it:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyErrorForAi()}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-rose-100 border border-rose-300 px-2.5 py-1 text-[11px] font-bold text-rose-800 transition-colors"
+                        >
+                          <Copy className="w-3 h-3" aria-hidden="true" />
+                          <span>{copiedErrorForAi ? 'Copied for AI / Web!' : 'Copy Error for AI / Web'}</span>
+                        </button>
+                      </div>
+                      <div className="space-y-1.5">
+                        {activeIssues.map((issue, i) => (
+                          <button
+                            key={`${issue.level}-${issue.line}-${i}`}
+                            type="button"
+                            onClick={() => handleJumpToProblemLine(issue.line)}
+                            className={`w-full text-left rounded-md border px-2.5 py-1.5 text-xs font-mono transition-colors flex flex-wrap items-baseline gap-2 ${
+                              issue.level === 'error'
+                                ? 'bg-white hover:bg-rose-100/70 border-rose-300 text-rose-900'
+                                : 'bg-white hover:bg-amber-50 border-amber-300 text-amber-900'
+                            }`}
+                          >
+                            <span
+                              className={`font-bold shrink-0 ${
+                                issue.level === 'error' ? 'text-rose-700' : 'text-amber-700'
+                              }`}
+                            >
+                              Line {issue.line}
+                              {issue.column ? `:${issue.column}` : ''}
+                            </span>
+                            <span className="break-words">{issue.message}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Freshly Compiled .bin ready right inside the code screen Output */}
+                  {latestCloudBin && (
+                    <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-emerald-900 font-mono break-all">
+                          Compiled .bin from GitHub Online Compiler: {latestCloudBin.file.name}
+                        </p>
+                        <p className="text-[11px] text-emerald-800 font-mono">
+                          {Math.max(1, Math.round(latestCloudBin.file.size / 1024))} KB · Offset {latestCloudBin.flashOffset} · 0xE9 Verified · {latestCloudBin.compiledAt}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={uploadBusy}
+                          onClick={() =>
+                            void handleInlineFlashCompiledBin(
+                              latestCloudBin.file,
+                              latestCloudBin.flashOffset
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 px-3 py-1.5 text-xs font-bold text-white transition-colors"
+                        >
+                          <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Flash USB OTG</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadLatestCloudBin}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-slate-50 border border-emerald-300 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Download .bin</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {uploadError && (
                     <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-2.5">
-                      <p className="leading-relaxed">{uploadError}</p>
+                      <p className="leading-relaxed break-words">{uploadError}</p>
                       <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyErrorForAi()}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-rose-100 border border-rose-300 px-3 py-1.5 text-xs font-semibold text-rose-800 transition-colors"
+                        >
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{copiedErrorForAi ? 'Copied!' : 'Copy Error for AI / Web'}</span>
+                        </button>
                         {/micropython|\.bin|repl/i.test(uploadError) && (
                           <button
                             type="button"
@@ -1453,26 +2093,39 @@ export const StJosephCodePage: React.FC = () => {
                       <span>{uploadSuccess}</span>
                       <button
                         type="button"
-                        onClick={() => setBottomPane('serial')}
+                        onClick={() => {
+                          setBottomPane('serial');
+                          setOutputOpen(true);
+                        }}
                         className="font-semibold text-[#075985] underline"
                       >
                         Open Live Serial Monitor →
                       </button>
                     </div>
                   )}
-                  <div className="bg-[#F8FAFC] border border-slate-200 rounded-lg p-3 font-mono text-xs max-h-36 overflow-y-auto space-y-1">
+                  <div
+                    ref={consoleBottomRef}
+                    className="bg-[#F8FAFC] border border-slate-200 rounded-lg p-3 font-mono text-[11px] sm:text-xs max-h-56 overflow-y-auto space-y-1"
+                  >
                     {consoleLogs.map((l, idx) => (
                       <div
                         key={idx}
-                        className={
-                          l.startsWith('ERROR:')
+                        className={`whitespace-pre-wrap break-words ${
+                          /ERROR:|fatal error:|\berror:|✕/i.test(l)
                             ? 'text-rose-700 font-semibold'
-                            : l.startsWith('WARNING:')
+                            : /WARNING:|\bwarning:/i.test(l)
                               ? 'text-amber-700'
-                              : l.includes('Done') || l.includes('Ready') || l.includes('Verified cleanly') || l.includes('Passed')
+                              : l.includes('Done') ||
+                                  l.includes('Ready') ||
+                                  l.includes('Verified cleanly') ||
+                                  l.includes('Passed') ||
+                                  l.includes('✓') ||
+                                  l.includes('Sketch uses')
                                 ? 'text-emerald-700 font-medium'
-                                : 'text-[#1F2328]'
-                        }
+                                : l.startsWith('---')
+                                  ? 'text-[#075985] font-semibold pt-1'
+                                  : 'text-[#1F2328]'
+                        }`}
                       >
                         {l}
                       </div>
@@ -1565,7 +2218,7 @@ export const StJosephCodePage: React.FC = () => {
                     </button>
                   </form>
                 </div>
-              )}
+              ))}
             </div>
           </div>
         )}

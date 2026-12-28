@@ -684,6 +684,12 @@ async function startServer() {
     esp32c3: { fqbn: 'esp32:esp32:esp32c3', defaultOffset: '0x0' },
   };
 
+  interface CloudCompileStepSummary {
+    name: string;
+    status: string;
+    conclusion: string | null;
+  }
+
   interface CloudCompileJobRecord {
     jobId: string;
     boardId: 'esp32' | 'esp32s3' | 'esp32c3';
@@ -691,6 +697,7 @@ async function startServer() {
     createdAt: number;
     runId?: string;
     flashOffset?: string;
+    compilerLogs?: string[];
   }
 
   const cloudCompileJobs = new Map<string, CloudCompileJobRecord>();
@@ -942,6 +949,107 @@ async function startServer() {
     }
   });
 
+  function sanitizeCompilerLogText(raw: string): string[] {
+    const noAnsi = raw.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+    const allLines = noAnsi
+      .split(/\r?\n/)
+      .map((line) =>
+        line
+          // Strip GitHub Actions UTC timestamp prefix (2026-12-28T06:45:12.1234567Z )
+          .replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?/, '')
+          .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+          .trimEnd()
+      )
+      .filter((line) => line.length > 0);
+
+    // Focus on the actual compile step lines if present so output feels like ArduinoDroid
+    const compileStartIdx = allLines.findIndex(
+      (l) => /arduino-cli compile/i.test(l) || /##\[group\]Compile sketch/i.test(l)
+    );
+    const relevantRaw = compileStartIdx >= 0 ? allLines.slice(compileStartIdx) : allLines;
+
+    const cleaned = relevantRaw
+      .filter((l) => !/^##\[(debug|command)\]/i.test(l))
+      .map((l) => l.replace(/^##\[(group|endgroup)\]/i, '').replace(/^##\[error\]/i, 'ERROR: ').trim())
+      .filter((l) => l.length > 0)
+      .map((l) => (l.length > 220 ? `${l.slice(0, 217)}...` : l));
+
+    const maxLines = 90;
+    const sliced = cleaned.length > maxLines ? cleaned.slice(cleaned.length - maxLines) : cleaned;
+    return sliced;
+  }
+
+  async function fetchRunStepsAndLogs(
+    env: { repo: string; token: string },
+    runIdStr: string,
+    includeLogs: boolean
+  ): Promise<{ steps: CloudCompileStepSummary[]; compilerLogs: string[] }> {
+    if (!/^\d{1,20}$/.test(runIdStr)) {
+      return { steps: [], compilerLogs: [] };
+    }
+    try {
+      const jobsUrl = `https://api.github.com/repos/${env.repo}/actions/runs/${runIdStr}/jobs?per_page=5`;
+      const jobsRes = await fetch(jobsUrl, {
+        signal: AbortSignal.timeout(9000),
+        headers: ghHeaders(env.token),
+      });
+      if (!jobsRes.ok) {
+        return { steps: [], compilerLogs: [] };
+      }
+      const jobsJson = (await jobsRes.json()) as {
+        jobs?: Array<{
+          id: number;
+          steps?: Array<{ name?: string; status?: string; conclusion?: string | null }>;
+        }>;
+      };
+      const primaryJob = jobsJson.jobs?.[0];
+      if (!primaryJob) {
+        return { steps: [], compilerLogs: [] };
+      }
+
+      const steps: CloudCompileStepSummary[] = (primaryJob.steps || [])
+        .filter((s) => Boolean(s.name) && !/^Set up job$|^Complete job$|^Post /i.test(s.name || ''))
+        .map((s) => ({
+          name: cleanTextParam(s.name || 'Step', 80),
+          status: cleanTextParam(s.status || 'queued', 24),
+          conclusion: s.conclusion ? cleanTextParam(s.conclusion, 24) : null,
+        }));
+
+      let compilerLogs: string[] = [];
+      if (includeLogs && /^\d{1,20}$/.test(String(primaryJob.id))) {
+        try {
+          const logUrl = `https://api.github.com/repos/${env.repo}/actions/jobs/${primaryJob.id}/logs`;
+          const logRedirectRes = await fetch(logUrl, {
+            redirect: 'manual',
+            signal: AbortSignal.timeout(9000),
+            headers: ghHeaders(env.token),
+          });
+          let logRes: Response;
+          if (logRedirectRes.status >= 300 && logRedirectRes.status < 400) {
+            const loc = logRedirectRes.headers.get('location') || '';
+            if (!isAllowedArtifactUrl(loc)) {
+              return { steps, compilerLogs: [] };
+            }
+            logRes = await fetch(loc, { signal: AbortSignal.timeout(12000) });
+          } else {
+            logRes = logRedirectRes;
+          }
+          if (logRes.ok) {
+            const text = await logRes.text();
+            const capped = text.length > 500_000 ? text.slice(text.length - 500_000) : text;
+            compilerLogs = sanitizeCompilerLogText(capped);
+          }
+        } catch {
+          // Optional log excerpt; steps remain available
+        }
+      }
+
+      return { steps, compilerLogs };
+    } catch {
+      return { steps: [], compilerLogs: [] };
+    }
+  }
+
   app.get('/api/cloud-compile/status/:jobId', publicApiLimiter, async (req, res) => {
     const env = getCloudCompileEnv();
     if (!env.configured) {
@@ -996,6 +1104,8 @@ async function startServer() {
           htmlUrl: null,
           artifactReady: false,
           flashOffset: job?.flashOffset || '0x0',
+          steps: [],
+          compilerLogs: [],
           message: 'Waiting for free GitHub Actions runner to pick up the sketch...',
         });
         return;
@@ -1005,6 +1115,8 @@ async function startServer() {
       if (job) job.runId = runIdStr;
 
       if (matched.status !== 'completed') {
+        const { steps } = await fetchRunStepsAndLogs(env, runIdStr, false);
+        const activeStep = steps.find((s) => s.status === 'in_progress');
         res.json({
           jobId,
           status: matched.status === 'in_progress' ? 'in_progress' : 'queued',
@@ -1013,15 +1125,26 @@ async function startServer() {
           htmlUrl: matched.html_url || null,
           artifactReady: false,
           flashOffset: job?.flashOffset || '0x0',
-          message:
-            matched.status === 'in_progress'
+          steps,
+          compilerLogs: [],
+          message: activeStep
+            ? `Running: ${activeStep.name}...`
+            : matched.status === 'in_progress'
               ? 'Compiling real ESP32 C++ with arduino-cli on GitHub Actions...'
               : 'Queued on GitHub Actions runner...',
         });
         return;
       }
 
+      const needLogs = !job?.compilerLogs || job.compilerLogs.length === 0;
+      const { steps, compilerLogs: fetchedLogs } = await fetchRunStepsAndLogs(env, runIdStr, needLogs);
+      const compilerLogs = fetchedLogs.length > 0 ? fetchedLogs : job?.compilerLogs || [];
+      if (job && fetchedLogs.length > 0) {
+        job.compilerLogs = fetchedLogs;
+      }
+
       if (matched.conclusion !== 'success') {
+        const firstErrorLine = compilerLogs.find((l) => /\berror:|fatal error:/i.test(l));
         res.json({
           jobId,
           status: 'completed',
@@ -1030,7 +1153,11 @@ async function startServer() {
           htmlUrl: matched.html_url || null,
           artifactReady: false,
           flashOffset: job?.flashOffset || '0x0',
-          message: `Compile finished with "${matched.conclusion || 'failure'}". Open the build log link to inspect the exact C++ error.`,
+          steps,
+          compilerLogs,
+          message: firstErrorLine
+            ? firstErrorLine
+            : `Compile finished with "${matched.conclusion || 'failure'}". Check the live output below or open the build log link.`,
         });
         return;
       }
@@ -1055,6 +1182,8 @@ async function startServer() {
         htmlUrl: matched.html_url || null,
         artifactReady: Boolean(targetArtifact),
         flashOffset: job?.flashOffset || '0x0',
+        steps,
+        compilerLogs,
         message: targetArtifact
           ? 'Build complete! Ready to flash or download.'
           : 'Build succeeded, waiting briefly for artifact to finalize...',
