@@ -4,6 +4,7 @@ export interface CloudCompileConfig {
   configured: boolean;
   repo: string | null;
   workflow: string;
+  issues?: string[];
 }
 
 export interface CloudCompileStartResult {

@@ -707,20 +707,49 @@ async function startServer() {
     message: 'Too many cloud compile requests. Please wait a minute before compiling again.',
   });
 
+  function stripWrappingQuotes(value: string): string {
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    ) {
+      return trimmed.slice(1, -1).trim();
+    }
+    return trimmed;
+  }
+
   function getCloudCompileEnv() {
-    const token = (process.env.GITHUB_COMPILE_TOKEN || '').trim();
-    const rawRepo = (process.env.GITHUB_COMPILE_REPO || '').trim();
+    const token = stripWrappingQuotes(process.env.GITHUB_COMPILE_TOKEN || '');
+    const rawRepo = stripWrappingQuotes(process.env.GITHUB_COMPILE_REPO || '');
     const repo = rawRepo
-      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/^https?:\/\/(?:www\.)?github\.com\//i, '')
+      .replace(/^(?:www\.)?github\.com\//i, '')
       .replace(/\.git$/i, '')
+      .replace(/\/(?:tree|blob|actions|settings|issues|pulls)\/.*$/i, '')
       .replace(/\/+$/, '');
-    const workflow = (process.env.GITHUB_COMPILE_WORKFLOW || 'compile-esp32.yml').trim();
-    const rawRef = (process.env.GITHUB_COMPILE_REF || '').trim();
+    const workflow = stripWrappingQuotes(process.env.GITHUB_COMPILE_WORKFLOW || '') || 'compile-esp32.yml';
+    const rawRef = stripWrappingQuotes(process.env.GITHUB_COMPILE_REF || '');
     const ref = rawRef || 'main';
 
     const validRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
     const validWorkflow = /^[A-Za-z0-9_.-]+\.ya?ml$/.test(workflow);
     const validRef = /^[A-Za-z0-9_./-]{1,100}$/.test(ref) && !ref.includes('..');
+
+    const issues: string[] = [];
+    if (!token) {
+      issues.push('GITHUB_COMPILE_TOKEN is missing or empty');
+    }
+    if (!rawRepo) {
+      issues.push('GITHUB_COMPILE_REPO is missing or empty');
+    } else if (!validRepo) {
+      issues.push('GITHUB_COMPILE_REPO must be in owner/repo format (for example: myname/my-repo)');
+    }
+    if (!validWorkflow) {
+      issues.push('GITHUB_COMPILE_WORKFLOW must be a workflow filename like compile-esp32.yml');
+    }
+    if (!validRef) {
+      issues.push('GITHUB_COMPILE_REF contains invalid characters');
+    }
 
     return {
       configured: Boolean(token && validRepo && validWorkflow && validRef),
@@ -729,6 +758,7 @@ async function startServer() {
       workflow: validWorkflow ? workflow : 'compile-esp32.yml',
       ref: validRef ? ref : 'main',
       explicitRef: Boolean(rawRef),
+      issues,
     };
   }
 
@@ -863,15 +893,17 @@ async function startServer() {
       configured: env.configured,
       repo: env.configured ? env.repo : null,
       workflow: env.workflow,
+      issues: env.configured ? [] : env.issues,
     });
   });
 
   app.post('/api/cloud-compile/start', cloudCompileLimiter, async (req, res) => {
     const env = getCloudCompileEnv();
     if (!env.configured) {
+      const detail = env.issues.length > 0 ? env.issues.join('; ') : 'Missing GitHub compiler settings.';
       res.status(503).json({
-        error:
-          'Cloud compiler is not linked yet. Set GITHUB_COMPILE_REPO and GITHUB_COMPILE_TOKEN in Settings → Secrets.',
+        error: `Online compiler is not active on this server: ${detail}. Check Render → Environment, save changes, and wait for redeploy.`,
+        issues: env.issues,
       });
       return;
     }

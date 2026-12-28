@@ -1039,13 +1039,16 @@ export const StJosephCodePage: React.FC = () => {
       clearCloudTimers();
       setCloudState('failed');
       const rawMsg = err instanceof Error ? err.message : 'Could not start online compile.';
-      const isUnconfigured = /not linked|GITHUB_COMPILE|Settings/i.test(rawMsg);
+      const isUnconfigured = /not active|not linked|GITHUB_COMPILE|Settings/i.test(rawMsg);
       if (isUnconfigured) {
         setCloudConfigured(false);
-        const friendly =
-          'Online C++ compiler is not active on this preview URL (it runs on your live Render site where GITHUB_COMPILE_TOKEN and GITHUB_COMPILE_REPO are set).';
-        setUploadError(friendly);
-        logTimed(`ERROR: ${friendly}`);
+        const isAiStudioPreview =
+          typeof window !== 'undefined' && /\.run\.app$/i.test(window.location.hostname);
+        const msg = isAiStudioPreview
+          ? 'Online C++ compiler is not active inside this preview frame. Open your live Render HTTPS website where GITHUB_COMPILE_TOKEN and GITHUB_COMPILE_REPO are set.'
+          : rawMsg;
+        setUploadError(msg);
+        logTimed(`ERROR: ${msg}`);
       } else {
         setUploadError(rawMsg);
         logTimed(`ERROR: ${rawMsg}`);
