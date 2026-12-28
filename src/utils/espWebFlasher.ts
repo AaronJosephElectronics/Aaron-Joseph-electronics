@@ -1,6 +1,11 @@
 import { ESPLoader, Transport } from 'esptool-js';
 import type { FlashFreqValues, FlashModeValues, FlashSizeValues, LoaderOptions } from 'esptool-js';
-import { isWebUsbSupported, requestWebUsbSerialPort, WebUsbSerialPort } from './webUsbSerial';
+import {
+  describeUsbPickerError,
+  isWebUsbSupported,
+  requestWebUsbSerialPort,
+  WebUsbSerialPort,
+} from './webUsbSerial';
 
 export interface FlashFileEntry {
   id: string;
@@ -16,6 +21,7 @@ export interface EspFlashOptions {
   flashFreq?: FlashFreqValues;
   flashSize?: FlashSizeValues;
   usbMode?: 'auto' | 'webusb' | 'serial';
+  filterMode?: 'serial-chips' | 'all';
   onLog: (line: string) => void;
   onProgress: (info: { fileIndex: number; totalFiles: number; percent: number; chipName?: string }) => void;
 }
@@ -129,7 +135,10 @@ export async function verifyEspBinSignature(
 
 type TransportPort = ConstructorParameters<typeof Transport>[0];
 
-async function selectFlasherPort(usbMode: 'auto' | 'webusb' | 'serial'): Promise<{
+async function selectFlasherPort(
+  usbMode: 'auto' | 'webusb' | 'serial',
+  filterMode: 'serial-chips' | 'all' = 'serial-chips'
+): Promise<{
   serialPortLike: TransportPort;
   label: string;
   isWebUsb: boolean;
@@ -144,19 +153,25 @@ async function selectFlasherPort(usbMode: 'auto' | 'webusb' | 'serial'): Promise
   const hasUsb = isWebUsbSupported();
 
   const useWebUsb =
-    usbMode === 'webusb' ||
+    (filterMode === 'all' && hasUsb) ||
+    (usbMode === 'webusb' && hasUsb) ||
+    (usbMode === 'serial' && !hasSerial && hasUsb) ||
     (usbMode === 'auto' && (isAndroid ? hasUsb : !hasSerial && hasUsb));
 
   if (useWebUsb) {
     if (!hasUsb) {
       throw new Error('WebUSB OTG is not available in this browser.');
     }
-    const usbPort: WebUsbSerialPort = await requestWebUsbSerialPort('serial-chips');
-    return {
-      serialPortLike: usbPort as unknown as TransportPort,
-      label: usbPort.deviceName,
-      isWebUsb: true,
-    };
+    try {
+      const usbPort: WebUsbSerialPort = await requestWebUsbSerialPort(filterMode);
+      return {
+        serialPortLike: usbPort as unknown as TransportPort,
+        label: usbPort.deviceName,
+        isWebUsb: true,
+      };
+    } catch (err) {
+      throw new Error(describeUsbPickerError(err, 'webusb', filterMode));
+    }
   }
 
   if (!hasSerial) {
@@ -165,8 +180,12 @@ async function selectFlasherPort(usbMode: 'auto' | 'webusb' | 'serial'): Promise
   const serialApi = (
     navigator as Navigator & { serial: { requestPort: () => Promise<TransportPort> } }
   ).serial;
-  const port = await serialApi.requestPort();
-  return { serialPortLike: port, label: 'Web Serial Port', isWebUsb: false };
+  try {
+    const port = await serialApi.requestPort();
+    return { serialPortLike: port, label: 'Web Serial Port', isWebUsb: false };
+  } catch (err) {
+    throw new Error(describeUsbPickerError(err, 'serial', filterMode));
+  }
 }
 
 export async function flashEsp32FirmwareBins(options: EspFlashOptions): Promise<string> {
@@ -200,8 +219,16 @@ export async function flashEsp32FirmwareBins(options: EspFlashOptions): Promise<
     }
   }
 
-  options.onLog('Select your ESP32 board from the USB prompt...');
-  const { serialPortLike, label, isWebUsb } = await selectFlasherPort(options.usbMode || 'auto');
+  const filterMode = options.filterMode || 'serial-chips';
+  options.onLog(
+    filterMode === 'all'
+      ? 'Opening USB picker with ALL devices shown (no chip filters)...'
+      : 'Select your ESP32 board from the USB prompt...'
+  );
+  const { serialPortLike, label, isWebUsb } = await selectFlasherPort(
+    options.usbMode || 'auto',
+    filterMode
+  );
   options.onLog(`Selected ${label} (${isWebUsb ? 'WebUSB OTG' : 'Web Serial'})`);
 
   const transport = new Transport(serialPortLike, false);

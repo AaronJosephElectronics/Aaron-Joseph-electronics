@@ -64,6 +64,7 @@ import {
   validateOtaTargetUrl,
 } from '../utils/wifiOtaUploader';
 import { CloudCompilePanel } from './CloudCompilePanel';
+import { UsbTroublePanel } from './UsbTroublePanel';
 import {
   buildAiErrorReport,
   CloudCompileStep,
@@ -303,11 +304,14 @@ function formatBytes(bytes: number): string {
 export const StJosephCodePage: React.FC = () => {
   const {
     usbSupported,
+    webUsbSupported,
+    webSerialSupported,
     usbConnected,
     usbBaud,
     setUsbBaud,
     usbStatus,
     usbApiMode,
+    setUsbApiMode,
     connectUsb,
     disconnectUsb,
     logs: serialLogs,
@@ -771,7 +775,11 @@ export const StJosephCodePage: React.FC = () => {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleInlineFlashCompiledBin = async (file: File, flashOffset: string) => {
+  const handleInlineFlashCompiledBin = async (
+    file: File,
+    flashOffset: string,
+    filterMode: 'serial-chips' | 'all' = 'serial-chips'
+  ) => {
     setBottomPane('output');
     setOutputOpen(true);
     setUploadError('');
@@ -785,7 +793,9 @@ export const StJosephCodePage: React.FC = () => {
     };
     setFlashFiles([entry]);
     setDefaultOffsetHex(flashOffset);
-    pushIdeConsoleLine(`--- Flashing "${file.name}" via USB OTG (offset ${flashOffset}) ---`);
+    pushIdeConsoleLine(
+      `--- Flashing "${file.name}" via USB OTG (offset ${flashOffset}${filterMode === 'all' ? ', all USB devices' : ''}) ---`
+    );
     try {
       if (usbConnected) {
         pushIdeConsoleLine('Pausing Serial Monitor cleanly to release USB port...');
@@ -795,7 +805,8 @@ export const StJosephCodePage: React.FC = () => {
         files: [entry],
         baudRate: flashBaud,
         eraseAll: false,
-        usbMode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        usbMode: usbApiMode,
+        filterMode,
         onLog: (line) => pushIdeConsoleLine(line),
         onProgress: (info) => setUploadProgress(info.percent),
       });
@@ -1038,7 +1049,11 @@ export const StJosephCodePage: React.FC = () => {
     return report;
   };
 
-  const handleUpload = async (fromConverter = false, forcedMode?: 'otg' | 'ota') => {
+  const handleUpload = async (
+    fromConverter = false,
+    forcedMode?: 'otg' | 'ota',
+    filterMode: 'serial-chips' | 'all' = 'serial-chips'
+  ) => {
     const mode = forcedMode ?? uploadTransport;
     setBottomPane('output');
     setUploadError('');
@@ -1117,7 +1132,8 @@ export const StJosephCodePage: React.FC = () => {
       await uploadMicropythonMainPy({
         code: effectivePython,
         filename: pyFilename,
-        mode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        mode: usbApiMode,
+        filterMode,
         onLog: (line) => setConsoleLogs((prev) => [...prev.slice(-80), sanitizeSerialText(line)]),
         onProgress: setUploadProgress,
       });
@@ -1139,10 +1155,7 @@ export const StJosephCodePage: React.FC = () => {
     setUploadError('');
     try {
       if (usbConnected) await disconnectUsb();
-      const msg = await sendMicropythonControlCommand(
-        action,
-        usbApiMode === 'webusb' ? 'webusb' : 'auto'
-      );
+      const msg = await sendMicropythonControlCommand(action, usbApiMode);
       setConsoleLogs((prev) => [...prev.slice(-60), sanitizeSerialText(msg)]);
       setUploadSuccess(msg);
     } catch (err) {
@@ -1209,7 +1222,7 @@ export const StJosephCodePage: React.FC = () => {
     }
   };
 
-  const handleStartBinFlash = async () => {
+  const handleStartBinFlash = async (filterMode: 'serial-chips' | 'all' = 'serial-chips') => {
     if (flashFiles.length === 0) return;
 
     if (flashTransport === 'ota') {
@@ -1286,7 +1299,8 @@ export const StJosephCodePage: React.FC = () => {
         files: flashFiles,
         baudRate: flashBaud,
         eraseAll,
-        usbMode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        usbMode: usbApiMode,
+        filterMode,
         onLog: (line) => setFlashLogs((prev) => [...prev.slice(-100), sanitizeSerialText(line)]),
         onProgress: (info) => setFlashProgress(info),
       });
@@ -1326,7 +1340,7 @@ export const StJosephCodePage: React.FC = () => {
         files: [entry],
         baudRate: flashBaud,
         eraseAll: false,
-        usbMode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        usbMode: usbApiMode,
         onLog: (line) => setFlashLogs((prev) => [...prev.slice(-100), sanitizeSerialText(line)]),
         onProgress: (info) => setFlashProgress(info),
       });
@@ -2086,6 +2100,31 @@ export const StJosephCodePage: React.FC = () => {
                           <span>Save .ino File</span>
                         </button>
                       </div>
+                      {/usb|webusb|web serial|device|port|chrome|otg|cable|driver|blocked/i.test(uploadError) && (
+                        <UsbTroublePanel
+                          webUsbSupported={webUsbSupported}
+                          webSerialSupported={webSerialSupported}
+                          usbApiMode={usbApiMode}
+                          onChangeUsbApiMode={setUsbApiMode}
+                          disabled={uploadBusy}
+                          onScanAllUsb={() => {
+                            if (latestCloudBin) {
+                              void handleInlineFlashCompiledBin(
+                                latestCloudBin.file,
+                                latestCloudBin.flashOffset,
+                                'all'
+                              );
+                            } else {
+                              void handleUpload(false, 'otg', 'all');
+                            }
+                          }}
+                          scanAllLabel={
+                            latestCloudBin
+                              ? 'Retry Flash (Show All USB)'
+                              : 'Retry Upload (Show All USB)'
+                          }
+                        />
+                      )}
                     </div>
                   )}
                   {uploadSuccess && (
@@ -2172,6 +2211,18 @@ export const StJosephCodePage: React.FC = () => {
                       Clear Logs
                     </button>
                   </div>
+
+                  {!usbConnected && (
+                    <UsbTroublePanel
+                      compact
+                      defaultOpen={/no device|error|blocked|driver|otg/i.test(usbStatus)}
+                      webUsbSupported={webUsbSupported}
+                      webSerialSupported={webSerialSupported}
+                      usbApiMode={usbApiMode}
+                      onChangeUsbApiMode={setUsbApiMode}
+                      onScanAllUsb={() => void connectUsb({ filterMode: 'all' })}
+                    />
+                  )}
 
                   <div className="bg-[#F8FAFC] border border-slate-200 rounded-lg p-3 h-36 overflow-y-auto font-mono text-xs space-y-0.5">
                     {serialLogs.length === 0 ? (
@@ -2601,6 +2652,18 @@ export const StJosephCodePage: React.FC = () => {
                       />
                       <span>Erase entire flash before writing (requires 2nd click confirmation)</span>
                     </label>
+
+                    <UsbTroublePanel
+                      compact
+                      defaultOpen={Boolean(flashError)}
+                      webUsbSupported={webUsbSupported}
+                      webSerialSupported={webSerialSupported}
+                      usbApiMode={usbApiMode}
+                      onChangeUsbApiMode={setUsbApiMode}
+                      disabled={flashBusy || flashFiles.length === 0}
+                      onScanAllUsb={() => void handleStartBinFlash('all')}
+                      scanAllLabel="Flash (Show All USB Devices)"
+                    />
                   </>
                 ) : (
                   <div className="space-y-3">

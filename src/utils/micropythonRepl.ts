@@ -1,4 +1,9 @@
-import { isWebUsbSupported, requestWebUsbSerialPort, WebUsbSerialPort } from './webUsbSerial';
+import {
+  describeUsbPickerError,
+  isWebUsbSupported,
+  requestWebUsbSerialPort,
+  WebUsbSerialPort,
+} from './webUsbSerial';
 
 interface ReplPortLike {
   open: (options: { baudRate: number }) => Promise<void>;
@@ -18,6 +23,7 @@ export interface MicropythonUploadOptions {
   code: string;
   filename?: string;
   mode?: 'auto' | 'webusb' | 'serial';
+  filterMode?: 'serial-chips' | 'all';
   onLog: (line: string) => void;
   onProgress: (pct: number) => void;
 }
@@ -59,7 +65,10 @@ async function safeSetSignals(
   }
 }
 
-async function openReplUsbPort(mode: 'auto' | 'webusb' | 'serial'): Promise<{
+async function openReplUsbPort(
+  mode: 'auto' | 'webusb' | 'serial',
+  filterMode: 'serial-chips' | 'all' = 'serial-chips'
+): Promise<{
   port: ReplPortLike;
   label: string;
   nativeCdc: boolean;
@@ -74,7 +83,9 @@ async function openReplUsbPort(mode: 'auto' | 'webusb' | 'serial'): Promise<{
   const hasUsb = isWebUsbSupported();
 
   const useWebUsb =
-    mode === 'webusb' ||
+    (filterMode === 'all' && hasUsb) ||
+    (mode === 'webusb' && hasUsb) ||
+    (mode === 'serial' && !hasSerial && hasUsb) ||
     (mode === 'auto' && (isAndroid ? hasUsb : !hasSerial && hasUsb));
 
   let port: ReplPortLike;
@@ -84,10 +95,14 @@ async function openReplUsbPort(mode: 'auto' | 'webusb' | 'serial'): Promise<{
     if (!hasUsb) {
       throw new Error('WebUSB OTG is not available in this browser.');
     }
-    const otg: WebUsbSerialPort = await requestWebUsbSerialPort('serial-chips');
-    await otg.open({ baudRate: 115200 });
-    port = otg;
-    label = otg.deviceName;
+    try {
+      const otg: WebUsbSerialPort = await requestWebUsbSerialPort(filterMode);
+      await otg.open({ baudRate: 115200 });
+      port = otg;
+      label = otg.deviceName;
+    } catch (err) {
+      throw new Error(describeUsbPickerError(err, 'webusb', filterMode));
+    }
   } else {
     if (!hasSerial) {
       throw new Error('Web Serial / WebUSB requires Chrome or Edge over HTTPS.');
@@ -95,9 +110,13 @@ async function openReplUsbPort(mode: 'auto' | 'webusb' | 'serial'): Promise<{
     const serialApi = (
       navigator as Navigator & { serial: { requestPort: () => Promise<ReplPortLike> } }
     ).serial;
-    port = await serialApi.requestPort();
-    await port.open({ baudRate: 115200 });
-    label = 'USB Serial Port';
+    try {
+      port = await serialApi.requestPort();
+      await port.open({ baudRate: 115200 });
+      label = 'USB Serial Port';
+    } catch (err) {
+      throw new Error(describeUsbPickerError(err, 'serial', filterMode));
+    }
   }
 
   const nativeCdc = isNativeUsbCdc(port);
@@ -281,7 +300,10 @@ export async function uploadMicropythonMainPy(options: MicropythonUploadOptions)
   options.onProgress(5);
   options.onLog('Select your ESP32 running MicroPython...');
 
-  const { port, label, nativeCdc } = await openReplUsbPort(options.mode || 'auto');
+  const { port, label, nativeCdc } = await openReplUsbPort(
+    options.mode || 'auto',
+    options.filterMode || 'serial-chips'
+  );
   const helper = new ReplTransportHelper(port);
 
   try {
@@ -384,9 +406,10 @@ export async function uploadMicropythonMainPy(options: MicropythonUploadOptions)
 
 export async function sendMicropythonControlCommand(
   action: 'stop' | 'reboot',
-  mode: 'auto' | 'webusb' | 'serial' = 'auto'
+  mode: 'auto' | 'webusb' | 'serial' = 'auto',
+  filterMode: 'serial-chips' | 'all' = 'serial-chips'
 ): Promise<string> {
-  const { port, label } = await openReplUsbPort(mode);
+  const { port, label } = await openReplUsbPort(mode, filterMode);
   const writer = port.writable?.getWriter();
   try {
     if (!writer) throw new Error('USB port is not writable.');

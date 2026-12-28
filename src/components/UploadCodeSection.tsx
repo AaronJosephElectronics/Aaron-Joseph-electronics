@@ -51,6 +51,7 @@ import {
   validateOtaTargetUrl,
 } from '../utils/wifiOtaUploader';
 import { CloudCompilePanel } from './CloudCompilePanel';
+import { UsbTroublePanel } from './UsbTroublePanel';
 
 type UploadWorkspaceTab = 'ide' | 'converter' | 'flasher' | 'links';
 
@@ -107,7 +108,16 @@ function formatBytes(bytes: number): string {
 
 export const UploadCodeSection: React.FC = () => {
   const { isPro, setMode } = useExperienceMode();
-  const { usbConnected, disconnectUsb, usbSupported, usbApiMode, addSystemLog } = useSerialHub();
+  const {
+    usbConnected,
+    disconnectUsb,
+    usbSupported,
+    webUsbSupported,
+    webSerialSupported,
+    usbApiMode,
+    setUsbApiMode,
+    addSystemLog,
+  } = useSerialHub();
   const { jumpToSection } = useToolFinder();
 
   const [activeTab, setActiveTab] = useState<UploadWorkspaceTab>('ide');
@@ -288,7 +298,11 @@ export const UploadCodeSection: React.FC = () => {
     return report;
   };
 
-  const handleUploadMicropython = async (runVerifyFirst = false, forcedMode?: 'otg' | 'ota') => {
+  const handleUploadMicropython = async (
+    runVerifyFirst = false,
+    forcedMode?: 'otg' | 'ota',
+    filterMode: 'serial-chips' | 'all' = 'serial-chips'
+  ) => {
     const mode = forcedMode ?? uploadTransport;
     setReplError('');
     setReplSuccess('');
@@ -369,7 +383,8 @@ export const UploadCodeSection: React.FC = () => {
       await uploadMicropythonMainPy({
         code: effectivePython,
         filename: targetPyFile,
-        mode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        mode: usbApiMode,
+        filterMode,
         onLog: pushReplLog,
         onProgress: setReplProgress,
       });
@@ -391,10 +406,7 @@ export const UploadCodeSection: React.FC = () => {
       if (usbConnected) {
         await disconnectUsb();
       }
-      const msg = await sendMicropythonControlCommand(
-        action,
-        usbApiMode === 'webusb' ? 'webusb' : 'auto'
-      );
+      const msg = await sendMicropythonControlCommand(action, usbApiMode);
       pushReplLog(msg);
       setReplSuccess(msg);
     } catch (err) {
@@ -453,7 +465,7 @@ export const UploadCodeSection: React.FC = () => {
     setFlashFiles((prev) => prev.filter((f) => f.id !== id));
   };
 
-  const handleStartFlash = async () => {
+  const handleStartFlash = async (filterMode: 'serial-chips' | 'all' = 'serial-chips') => {
     if (flashFiles.length === 0) return;
 
     if (flashTransport === 'ota') {
@@ -514,7 +526,8 @@ export const UploadCodeSection: React.FC = () => {
         files: flashFiles,
         baudRate: flashBaud,
         eraseAll,
-        usbMode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        usbMode: usbApiMode,
+        filterMode,
         onLog: (line) => setFlashLogs((prev) => [...prev.slice(-100), line]),
         onProgress: (info) => setFlashProgress(info),
       });
@@ -555,7 +568,7 @@ export const UploadCodeSection: React.FC = () => {
         files: [entry],
         baudRate: flashBaud,
         eraseAll: false,
-        usbMode: usbApiMode === 'webusb' ? 'webusb' : 'auto',
+        usbMode: usbApiMode,
         onLog: (line) => setFlashLogs((prev) => [...prev.slice(-100), line]),
         onProgress: (info) => setFlashProgress(info),
       });
@@ -983,6 +996,17 @@ export const UploadCodeSection: React.FC = () => {
                       <span>Save .ino</span>
                     </button>
                   </div>
+                  {/usb|webusb|web serial|device|port|chrome|otg|cable|driver|blocked/i.test(replError) && (
+                    <UsbTroublePanel
+                      webUsbSupported={webUsbSupported}
+                      webSerialSupported={webSerialSupported}
+                      usbApiMode={usbApiMode}
+                      onChangeUsbApiMode={setUsbApiMode}
+                      disabled={replBusy}
+                      onScanAllUsb={() => void handleUploadMicropython(false, 'otg', 'all')}
+                      scanAllLabel="Retry Upload (Show All USB)"
+                    />
+                  )}
                 </div>
               )}
 
@@ -1384,6 +1408,18 @@ export const UploadCodeSection: React.FC = () => {
                       If logs pause at <code className="bg-white px-1 rounded border border-slate-200">Connecting...</code>, hold the <strong>BOOT</strong> button for 2 seconds until flashing begins.
                     </p>
                   </div>
+
+                  <UsbTroublePanel
+                    compact
+                    defaultOpen={Boolean(flashError)}
+                    webUsbSupported={webUsbSupported}
+                    webSerialSupported={webSerialSupported}
+                    usbApiMode={usbApiMode}
+                    onChangeUsbApiMode={setUsbApiMode}
+                    disabled={flashBusy || flashFiles.length === 0}
+                    onScanAllUsb={() => void handleStartFlash('all')}
+                    scanAllLabel="Flash (Show All USB Devices)"
+                  />
                 </>
               ) : (
                 <div className="space-y-3">

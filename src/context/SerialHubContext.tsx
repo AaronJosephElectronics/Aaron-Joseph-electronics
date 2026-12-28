@@ -1,6 +1,10 @@
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { BLE_NORDIC_UART } from '../utils/firmwareGuideData';
-import { isWebUsbSupported, requestWebUsbSerialPort } from '../utils/webUsbSerial';
+import {
+  describeUsbPickerError,
+  isWebUsbSupported,
+  requestWebUsbSerialPort,
+} from '../utils/webUsbSerial';
 import { sanitizeSerialText } from '../utils/sketchSecurityGuard';
 
 export type HubTransport = 'usb' | 'ble' | 'wifi';
@@ -219,9 +223,11 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return;
       }
 
-      const useWebUsb =
-        (usbApiMode === 'webusb' && webUsbSupported) || (!webSerialSupported && webUsbSupported);
       const filterMode = options?.filterMode ?? 'serial-chips';
+      const useWebUsb =
+        (filterMode === 'all' && webUsbSupported) ||
+        (usbApiMode === 'webusb' && webUsbSupported) ||
+        (!webSerialSupported && webUsbSupported);
 
       try {
         let port: SerialPortLike;
@@ -283,13 +289,9 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           })();
         }
       } catch (err) {
-        const errName = err instanceof Error ? err.name : '';
         const rawMsg = err instanceof Error ? err.message : 'USB connection cancelled';
         const modeLabel = useWebUsb ? 'WebUSB' : 'Web Serial';
-        const hint =
-          errName === 'NotFoundError'
-            ? `No device selected via ${modeLabel}. On Android, force-stop other Serial Monitor apps, switch to ${useWebUsb ? 'Web Serial' : 'WebUSB OTG'}, or open "ESP32 not showing up?" below.`
-            : `${modeLabel}: ${rawMsg}`;
+        const hint = describeUsbPickerError(err, useWebUsb ? 'webusb' : 'serial', filterMode);
         setUsbStatus(hint);
         pushLog('sys', 'usb', `USB error (${modeLabel}): ${rawMsg}`);
       }

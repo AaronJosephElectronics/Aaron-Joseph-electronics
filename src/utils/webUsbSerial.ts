@@ -88,8 +88,8 @@ interface UsbNavigatorLike {
 }
 
 export const KNOWN_USB_SERIAL_FILTERS: UsbDeviceFilter[] = [
-  { vendorId: 0x10c4 }, // Silicon Labs CP2102 / CP2104 / CP2108
-  { vendorId: 0x1a86 }, // WCH CH340 / CH341 / CH9102 / CH343
+  { vendorId: 0x10c4 }, // Silicon Labs CP2102 / CP2102N / CP2104 / CP2108
+  { vendorId: 0x1a86 }, // WCH CH340 / CH341 / CH343 / CH9102
   { vendorId: 0x0403 }, // FTDI FT232 / FT231X / FT2232
   { vendorId: 0x067b }, // Prolific PL2303
   { vendorId: 0x303a }, // Espressif native USB (ESP32-S2/S3/C3/C6/H2)
@@ -98,6 +98,11 @@ export const KNOWN_USB_SERIAL_FILTERS: UsbDeviceFilter[] = [
   { vendorId: 0x2e8a }, // Raspberry Pi Pico / RP2040
   { vendorId: 0x239a }, // Adafruit
   { vendorId: 0x1b4f }, // SparkFun
+  { vendorId: 0x2886 }, // Seeed Studio (XIAO ESP32-C3 / S3 / RP2040)
+  { vendorId: 0x0483 }, // STMicroelectronics (STM32 VCP / Nucleo)
+  { vendorId: 0x16c0 }, // Teensy / V-USB
+  { vendorId: 0x1d50 }, // OpenMoko / BlackMagic / hobby dev boards
+  { vendorId: 0x1209 }, // pid.codes open-hardware USB boards
   { classCode: 0x02 }, // USB CDC-ACM
   { classCode: 0x0a }, // USB CDC Data
   { classCode: 0xff }, // Vendor-specific USB-UART bridges
@@ -126,6 +131,151 @@ export interface WebUsbSerialPort {
 
 export function isWebUsbSupported(): boolean {
   return typeof navigator !== 'undefined' && 'usb' in navigator;
+}
+
+export function isWebSerialSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'serial' in navigator;
+}
+
+export interface UsbConnectionDiagnostics {
+  inIframe: boolean;
+  isSecureContext: boolean;
+  isAndroid: boolean;
+  isWindows: boolean;
+  hasWebUsb: boolean;
+  hasWebSerial: boolean;
+  authorizedUsbDevices: Array<{ name: string; vendorId: string; productId: string }>;
+  authorizedSerialPorts: Array<{ vendorId: string; productId: string }>;
+  summary: string;
+}
+
+export async function inspectAuthorizedUsbDevices(): Promise<UsbConnectionDiagnostics> {
+  const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const isSecureContext =
+    typeof window !== 'undefined'
+      ? window.isSecureContext || window.location.hostname === 'localhost'
+      : false;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const isAndroid = /Android/i.test(ua);
+  const isWindows = /Windows/i.test(ua);
+  const hasWebUsb = isWebUsbSupported();
+  const hasWebSerial = isWebSerialSupported();
+
+  const authorizedUsbDevices: Array<{ name: string; vendorId: string; productId: string }> = [];
+  if (hasWebUsb) {
+    try {
+      const usb = (navigator as Navigator & { usb: UsbNavigatorLike }).usb;
+      if (usb.getDevices) {
+        const list = await usb.getDevices();
+        for (const d of list) {
+          authorizedUsbDevices.push({
+            name: d.productName || d.manufacturerName || 'USB Device',
+            vendorId: `0x${d.vendorId.toString(16).padStart(4, '0')}`,
+            productId: `0x${d.productId.toString(16).padStart(4, '0')}`,
+          });
+        }
+      }
+    } catch {
+      // ignore permission errors in restricted contexts
+    }
+  }
+
+  const authorizedSerialPorts: Array<{ vendorId: string; productId: string }> = [];
+  if (hasWebSerial) {
+    try {
+      const serial = (
+        navigator as Navigator & {
+          serial: {
+            getPorts?: () => Promise<Array<{ getInfo?: () => { usbVendorId?: number; usbProductId?: number } }>>;
+          };
+        }
+      ).serial;
+      if (serial.getPorts) {
+        const ports = await serial.getPorts();
+        for (const p of ports) {
+          const info = p.getInfo?.();
+          authorizedSerialPorts.push({
+            vendorId:
+              info?.usbVendorId !== undefined
+                ? `0x${info.usbVendorId.toString(16).padStart(4, '0')}`
+                : 'unknown',
+            productId:
+              info?.usbProductId !== undefined
+                ? `0x${info.usbProductId.toString(16).padStart(4, '0')}`
+                : 'unknown',
+          });
+        }
+      }
+    } catch {
+      // ignore permission errors
+    }
+  }
+
+  let summary = '';
+  if (inIframe) {
+    summary =
+      'Blocked inside preview frame — open the live HTTPS website directly in a normal Chrome tab.';
+  } else if (!isSecureContext) {
+    summary = 'USB requires HTTPS (secure context). Open the https:// site in Chrome or Edge.';
+  } else if (!hasWebUsb && !hasWebSerial) {
+    summary = 'This browser does not support WebUSB or Web Serial. Use Chrome or Edge.';
+  } else if (authorizedUsbDevices.length > 0 || authorizedSerialPorts.length > 0) {
+    const usbCount = authorizedUsbDevices.length;
+    const serialCount = authorizedSerialPorts.length;
+    summary = `Chrome remembers ${usbCount} WebUSB device(s) and ${serialCount} Web Serial port(s). Tap Connect or Flash to pick it.`;
+  } else if (isAndroid) {
+    summary =
+      'No previously allowed ESP32 found yet. Tap "Show All USB Devices" while plugged in via a DATA OTG cable (OTG ON in phone Settings; close other serial apps).';
+  } else if (isWindows) {
+    summary =
+      'No previously allowed ESP32 found yet. Use Web Serial mode (install CP2102 or CH340 driver if Chrome popup is empty) or check Device Manager → Ports (COM & LPT).';
+  } else {
+    summary =
+      'No previously allowed ESP32 found yet. Tap "Show All USB Devices" or switch between Web Serial and WebUSB.';
+  }
+
+  return {
+    inIframe,
+    isSecureContext,
+    isAndroid,
+    isWindows,
+    hasWebUsb,
+    hasWebSerial,
+    authorizedUsbDevices,
+    authorizedSerialPorts,
+    summary,
+  };
+}
+
+export function describeUsbPickerError(
+  err: unknown,
+  mode: 'webusb' | 'serial',
+  filterMode: 'serial-chips' | 'all' = 'serial-chips'
+): string {
+  const errName = err instanceof Error ? err.name : '';
+  const rawMsg = err instanceof Error ? err.message : String(err || 'USB connection failed.');
+  const modeLabel = mode === 'webusb' ? 'WebUSB' : 'Web Serial';
+
+  if (errName === 'NotFoundError' || errName === 'AbortError' || /no (device|port) selected/i.test(rawMsg)) {
+    if (filterMode === 'all') {
+      return `No USB device selected via ${modeLabel} (even with all filters off). Check: (1) use a DATA USB cable (not charge-only), (2) on Android turn OTG ON in Settings & force-stop Serial USB Terminal / ArduinoDroid, (3) on PC install the CP2102/CH340 driver and check COM ports.`;
+    }
+    return `No device selected via ${modeLabel}. If Chrome's popup was empty, tap "Show All USB Devices" below, check that your cable carries DATA (not charge-only), and on Android turn OTG ON and close other serial apps.`;
+  }
+
+  if (errName === 'SecurityError') {
+    return `${modeLabel} is blocked here (${rawMsg}). Open the live https:// website directly in a normal Chrome tab (not inside a preview frame or in-app browser).`;
+  }
+
+  if (errName === 'NetworkError' || /claim|access denied|unable to claim|busy|already open/i.test(rawMsg)) {
+    return `${modeLabel} could not open the ESP32 because another app or system driver is holding it (${rawMsg}). Close Arduino IDE, Serial USB Terminal, or other tabs, unplug/replug the cable, and try again.`;
+  }
+
+  if (errName === 'InvalidStateError') {
+    return `${modeLabel} port is already busy or closed (${rawMsg}). Unplug and replug the ESP32 USB cable, wait 2 seconds, and retry.`;
+  }
+
+  return `${modeLabel}: ${rawMsg}`;
 }
 
 function detectDriver(device: UsbDeviceLike): UsbSerialDriverKind {
@@ -166,28 +316,43 @@ function findEndpoints(
   let outEndpoint = -1;
   let inPacketSize = 64;
 
+  const discoveredClasses: string[] = [];
+
   for (const iface of config.interfaces) {
-    const alt = iface.alternate ?? iface.alternates[0];
-    if (!alt) continue;
-    if (alt.interfaceClass === 0x02 && controlInterface === -1) {
-      controlInterface = iface.interfaceNumber;
-    }
-    const bulkIn = alt.endpoints.find((e) => e.type === 'bulk' && e.direction === 'in');
-    const bulkOut = alt.endpoints.find((e) => e.type === 'bulk' && e.direction === 'out');
-    if (bulkIn && bulkOut) {
-      const preferThis =
-        dataInterface === -1 || (driver === 'cdc' && alt.interfaceClass === 0x0a);
-      if (preferThis) {
-        dataInterface = iface.interfaceNumber;
-        inEndpoint = bulkIn.endpointNumber;
-        outEndpoint = bulkOut.endpointNumber;
-        inPacketSize = Math.max(64, bulkIn.packetSize || 64);
+    const orderedAlts = iface.alternate
+      ? [iface.alternate, ...iface.alternates.filter((a) => a !== iface.alternate)]
+      : iface.alternates;
+    for (const alt of orderedAlts) {
+      if (!alt) continue;
+      const clsHex = `0x${alt.interfaceClass.toString(16).padStart(2, '0')}`;
+      if (!discoveredClasses.includes(clsHex)) discoveredClasses.push(clsHex);
+      if (alt.interfaceClass === 0x02 && controlInterface === -1) {
+        controlInterface = iface.interfaceNumber;
+      }
+      const bulkIn = alt.endpoints.find((e) => e.type === 'bulk' && e.direction === 'in');
+      const bulkOut = alt.endpoints.find((e) => e.type === 'bulk' && e.direction === 'out');
+      if (bulkIn && bulkOut) {
+        const preferThis =
+          dataInterface === -1 ||
+          (driver === 'cdc' && alt.interfaceClass === 0x0a) ||
+          (driver !== 'cdc' && alt.interfaceClass === 0xff);
+        if (preferThis) {
+          dataInterface = iface.interfaceNumber;
+          inEndpoint = bulkIn.endpointNumber;
+          outEndpoint = bulkOut.endpointNumber;
+          inPacketSize = Math.max(64, bulkIn.packetSize || 64);
+        }
       }
     }
   }
 
   if (dataInterface === -1 || inEndpoint === -1 || outEndpoint === -1) {
-    throw new Error('Could not find USB serial bulk IN/OUT endpoints on this device.');
+    const vid = device.vendorId.toString(16).padStart(4, '0').toUpperCase();
+    const pid = device.productId.toString(16).padStart(4, '0').toUpperCase();
+    const classList = discoveredClasses.length > 0 ? discoveredClasses.join(', ') : 'none';
+    throw new Error(
+      `This USB device (${vid}:${pid}, classes: ${classList}) does not expose serial bulk IN/OUT endpoints. Make sure you picked the ESP32 itself (not a hub/mouse/keyboard) or try Web Serial mode.`
+    );
   }
   if (controlInterface === -1) {
     controlInterface = dataInterface;
