@@ -718,17 +718,46 @@ async function startServer() {
     return trimmed;
   }
 
+  function findCloudEnvValue(canonicalName: string): string {
+    const exact = process.env[canonicalName];
+    if (typeof exact === 'string' && exact.trim()) {
+      return stripWrappingQuotes(exact);
+    }
+    const targetUpper = canonicalName.toUpperCase();
+    for (const key of Object.keys(process.env)) {
+      if (key.trim().toUpperCase() === targetUpper) {
+        const val = process.env[key];
+        if (typeof val === 'string' && val.trim()) {
+          return stripWrappingQuotes(val);
+        }
+      }
+    }
+    return '';
+  }
+
+  function getGithubEnvKeyHints(): string[] {
+    // Only returns variable NAMES (never values) matching GitHub/compile prefixes to diagnose typos on Render.
+    const matches: string[] = [];
+    for (const key of Object.keys(process.env)) {
+      if (/^(?:vite_)?(?:github|gh|compile|git_compile|esp_compile)/i.test(key.trim())) {
+        matches.push(key.slice(0, 64));
+      }
+      if (matches.length >= 8) break;
+    }
+    return matches;
+  }
+
   function getCloudCompileEnv() {
-    const token = stripWrappingQuotes(process.env.GITHUB_COMPILE_TOKEN || '');
-    const rawRepo = stripWrappingQuotes(process.env.GITHUB_COMPILE_REPO || '');
+    const token = findCloudEnvValue('GITHUB_COMPILE_TOKEN');
+    const rawRepo = findCloudEnvValue('GITHUB_COMPILE_REPO');
     const repo = rawRepo
       .replace(/^https?:\/\/(?:www\.)?github\.com\//i, '')
       .replace(/^(?:www\.)?github\.com\//i, '')
       .replace(/\.git$/i, '')
       .replace(/\/(?:tree|blob|actions|settings|issues|pulls)\/.*$/i, '')
       .replace(/\/+$/, '');
-    const workflow = stripWrappingQuotes(process.env.GITHUB_COMPILE_WORKFLOW || '') || 'compile-esp32.yml';
-    const rawRef = stripWrappingQuotes(process.env.GITHUB_COMPILE_REF || '');
+    const workflow = findCloudEnvValue('GITHUB_COMPILE_WORKFLOW') || 'compile-esp32.yml';
+    const rawRef = findCloudEnvValue('GITHUB_COMPILE_REF');
     const ref = rawRef || 'main';
 
     const validRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
@@ -751,14 +780,18 @@ async function startServer() {
       issues.push('GITHUB_COMPILE_REF contains invalid characters');
     }
 
+    const configured = Boolean(token && validRepo && validWorkflow && validRef);
+    const envKeyHints = configured ? [] : getGithubEnvKeyHints();
+
     return {
-      configured: Boolean(token && validRepo && validWorkflow && validRef),
+      configured,
       token,
       repo: validRepo ? repo : '',
       workflow: validWorkflow ? workflow : 'compile-esp32.yml',
       ref: validRef ? ref : 'main',
       explicitRef: Boolean(rawRef),
       issues,
+      envKeyHints,
     };
   }
 
@@ -894,6 +927,7 @@ async function startServer() {
       repo: env.configured ? env.repo : null,
       workflow: env.workflow,
       issues: env.configured ? [] : env.issues,
+      detectedKeyNames: env.configured ? [] : env.envKeyHints,
     });
   });
 
@@ -901,9 +935,14 @@ async function startServer() {
     const env = getCloudCompileEnv();
     if (!env.configured) {
       const detail = env.issues.length > 0 ? env.issues.join('; ') : 'Missing GitHub compiler settings.';
+      const keyHintText =
+        env.envKeyHints.length > 0
+          ? ` Found similar key name(s): ${env.envKeyHints.join(', ')}. Rename them to GITHUB_COMPILE_TOKEN and GITHUB_COMPILE_REPO.`
+          : ' No GITHUB_* variables reached this server (make sure they are saved under Environment Variables on this Web Service, not Secret Files or a different service).';
       res.status(503).json({
-        error: `Online compiler is not active on this server: ${detail}. Check Render → Environment, save changes, and wait for redeploy.`,
+        error: `Online compiler is not active on this server: ${detail}.${keyHintText}`,
         issues: env.issues,
+        detectedKeyNames: env.envKeyHints,
       });
       return;
     }
