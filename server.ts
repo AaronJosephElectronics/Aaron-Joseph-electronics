@@ -709,9 +709,14 @@ async function startServer() {
 
   function getCloudCompileEnv() {
     const token = (process.env.GITHUB_COMPILE_TOKEN || '').trim();
-    const repo = (process.env.GITHUB_COMPILE_REPO || '').trim();
+    const rawRepo = (process.env.GITHUB_COMPILE_REPO || '').trim();
+    const repo = rawRepo
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/\/+$/, '');
     const workflow = (process.env.GITHUB_COMPILE_WORKFLOW || 'compile-esp32.yml').trim();
-    const ref = (process.env.GITHUB_COMPILE_REF || 'main').trim();
+    const rawRef = (process.env.GITHUB_COMPILE_REF || '').trim();
+    const ref = rawRef || 'main';
 
     const validRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
     const validWorkflow = /^[A-Za-z0-9_.-]+\.ya?ml$/.test(workflow);
@@ -723,6 +728,7 @@ async function startServer() {
       repo: validRepo ? repo : '',
       workflow: validWorkflow ? workflow : 'compile-esp32.yml',
       ref: validRef ? ref : 'main',
+      explicitRef: Boolean(rawRef),
     };
   }
 
@@ -896,34 +902,64 @@ async function startServer() {
       const dispatchUrl = `https://api.github.com/repos/${env.repo}/actions/workflows/${encodeURIComponent(
         env.workflow
       )}/dispatches`;
-      const ghRes = await fetch(dispatchUrl, {
-        method: 'POST',
-        signal: AbortSignal.timeout(12000),
-        headers: {
-          ...ghHeaders(env.token),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          ref: env.ref,
-          inputs: {
-            job_id: jobId,
-            sketch_name: sketchName,
-            fqbn: boardMeta.fqbn,
-            sketch_b64: sketchB64,
+
+      const sendDispatch = (branchRef: string) =>
+        fetch(dispatchUrl, {
+          method: 'POST',
+          signal: AbortSignal.timeout(12000),
+          headers: {
+            ...ghHeaders(env.token),
+            'Content-Type': 'application/json',
           },
-        }),
-      });
+          body: JSON.stringify({
+            ref: branchRef,
+            inputs: {
+              job_id: jobId,
+              sketch_name: sketchName,
+              fqbn: boardMeta.fqbn,
+              sketch_b64: sketchB64,
+            },
+          }),
+        });
+
+      let usedRef = env.ref;
+      let ghRes = await sendDispatch(usedRef);
+      let errBody = '';
 
       if (!ghRes.ok) {
-        const errBody = await ghRes.text().catch(() => '');
-        console.error('GitHub dispatch failed:', ghRes.status, errBody.slice(0, 240));
+        errBody = await ghRes.text().catch(() => '');
+        if (
+          ghRes.status === 422 &&
+          !env.explicitRef &&
+          usedRef === 'main' &&
+          /no ref found/i.test(errBody)
+        ) {
+          usedRef = 'master';
+          ghRes = await sendDispatch(usedRef);
+          if (!ghRes.ok) {
+            errBody = await ghRes.text().catch(() => '');
+          }
+        }
+      }
+
+      if (!ghRes.ok) {
+        let ghMessage = '';
+        try {
+          const parsedErr = JSON.parse(errBody) as { message?: string };
+          if (typeof parsedErr?.message === 'string') {
+            ghMessage = cleanTextParam(parsedErr.message, 180);
+          }
+        } catch {
+          ghMessage = cleanTextParam(errBody.replace(/<[^>]*>/g, ' '), 160);
+        }
+        console.error('GitHub dispatch failed:', ghRes.status, ghMessage || errBody.slice(0, 200));
         res.status(502).json({
           error:
             ghRes.status === 404
-              ? `Could not find workflow "${env.workflow}" in ${env.repo}. Check that .github/workflows/compile-esp32.yml exists on branch "${env.ref}".`
+              ? `Could not find workflow "${env.workflow}" in ${env.repo}. Check that .github/workflows/compile-esp32.yml exists on branch "${usedRef}".`
               : ghRes.status === 401 || ghRes.status === 403
-                ? 'GitHub rejected the compile token. Check that GITHUB_COMPILE_TOKEN has Actions (Read & Write) permission on the repo.'
-                : `GitHub Actions returned HTTP ${ghRes.status}.`,
+                ? `GitHub rejected the compile token (${ghMessage || `HTTP ${ghRes.status}`}). Check that GITHUB_COMPILE_TOKEN is valid and has Actions (Read & Write) permission on ${env.repo}.`
+                : `GitHub Actions returned HTTP ${ghRes.status}${ghMessage ? `: ${ghMessage}` : ''}.`,
         });
         return;
       }
@@ -1068,7 +1104,7 @@ async function startServer() {
     try {
       const runsUrl = `https://api.github.com/repos/${env.repo}/actions/workflows/${encodeURIComponent(
         env.workflow
-      )}/runs?event=workflow_dispatch&per_page=25`;
+      )}/runs?event=workflow_dispatch&per_page=30`;
       const ghRes = await fetch(runsUrl, {
         signal: AbortSignal.timeout(10000),
         headers: ghHeaders(env.token),

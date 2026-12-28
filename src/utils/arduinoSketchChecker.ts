@@ -249,16 +249,26 @@ export function verifyArduinoSketch(
     });
   }
 
-  // Missing semicolon check on simple top-body statements
+  // Missing semicolon check on simple top-body statements (multi-line aware)
   let depth = 0;
+  let stmtParen = 0;
+  let stmtSquare = 0;
   for (let i = 0; i < strippedLines.length; i++) {
     const t = strippedLines[i].trim();
     const opens = (t.match(/\{/g) || []).length;
     const closes = (t.match(/\}/g) || []).length;
+    const opensP = (t.match(/\(/g) || []).length;
+    const closesP = (t.match(/\)/g) || []).length;
+    const opensS = (t.match(/\[/g) || []).length;
+    const closesS = (t.match(/\]/g) || []).length;
     const wasInFunction = depth >= 1;
+    const wasInMultilineExpr = stmtParen > 0 || stmtSquare > 0;
     depth = Math.max(0, depth + opens - closes);
+    stmtParen = Math.max(0, stmtParen + opensP - closesP);
+    stmtSquare = Math.max(0, stmtSquare + opensS - closesS);
 
     if (!wasInFunction || !t) continue;
+    if (wasInMultilineExpr || stmtParen > 0 || stmtSquare > 0) continue;
     if (
       t.startsWith('#') ||
       t.endsWith(';') ||
@@ -267,8 +277,30 @@ export function verifyArduinoSketch(
       t.endsWith(',') ||
       t.endsWith(':') ||
       t.endsWith('\\') ||
+      t.endsWith('=') ||
+      t.endsWith('+') ||
+      t.endsWith('-') ||
+      t.endsWith('*') ||
+      t.endsWith('/') ||
+      t.endsWith('&&') ||
+      t.endsWith('||') ||
+      t.endsWith('?') ||
+      t.endsWith('.') ||
+      /^(if|else|for|while|switch|case|default|do|try|catch|return|int|long|unsigned|signed|short|float|double|bool|char|byte|String|const|static|auto|struct|class|template)\s*$/.test(t) ||
       /^(if|else|for|while|switch|case|default|do|try|catch)\b/.test(t)
     ) {
+      continue;
+    }
+    // Skip lines cleanly continued by the next non-empty line starting with an operator or '(' / ')' / '.'
+    let nextNonEmpty = '';
+    for (let j = i + 1; j < strippedLines.length; j++) {
+      const nt = strippedLines[j].trim();
+      if (nt) {
+        nextNonEmpty = nt;
+        break;
+      }
+    }
+    if (/^([=+*/&|?:.,(){}[\]-]|<<|>>)/.test(nextNonEmpty)) {
       continue;
     }
     if (/\b(digitalWrite|pinMode|analogWrite|delay|delayMicroseconds|Serial\.\w+|return|int|float|bool|String|byte|unsigned|long)\b/.test(t)) {

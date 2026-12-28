@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowRightLeft,
   Check,
@@ -362,13 +363,14 @@ export const StJosephCodePage: React.FC = () => {
   const [copiedCode, setCopiedCode] = useState(false);
 
   // Verify & Upload (USB OTG or Wi-Fi OTA) state
+  const [uploadEngine, setUploadEngine] = useState<'arduino' | 'micropython'>('arduino');
   const [uploadTransport, setUploadTransport] = useState<'otg' | 'ota'>('otg');
   const [otaWsUrl, setOtaWsUrl] = useState('ws://192.168.4.1:8266/');
   const [otaPassword, setOtaPassword] = useState('');
   const [otaReboot, setOtaReboot] = useState(true);
   const [verifyReport, setVerifyReport] = useState<SketchVerifyReport | null>(null);
   const [consoleLogs, setConsoleLogs] = useState<string[]>([
-    'St. Joseph Code Ready — Physical Pin Guard + Cyber Scanner active, 0 ads, unlimited OTG & OTA uploads.',
+    'St. Joseph Code Ready — Native Arduino C++ (.bin) compiler & USB OTG flasher (MicroPython optional).',
   ]);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -381,6 +383,7 @@ export const StJosephCodePage: React.FC = () => {
   const [serialInput, setSerialInput] = useState('');
   const serialBottomRef = useRef<HTMLDivElement | null>(null);
   const consoleBottomRef = useRef<HTMLDivElement | null>(null);
+  const outputBarRef = useRef<HTMLDivElement | null>(null);
   const [outputOpen, setOutputOpen] = useState(true);
   const [jumpToLine, setJumpToLine] = useState<{ line: number; seq: number } | null>(null);
   const [copiedErrorForAi, setCopiedErrorForAi] = useState(false);
@@ -397,6 +400,7 @@ export const StJosephCodePage: React.FC = () => {
     file: File;
     flashOffset: string;
     compiledAt: string;
+    signature: string;
   } | null>(null);
   const cloudPollTimerRef = useRef<number | null>(null);
   const cloudClockTimerRef = useRef<number | null>(null);
@@ -829,6 +833,9 @@ export const StJosephCodePage: React.FC = () => {
     clearCloudTimers();
     setBottomPane('output');
     setOutputOpen(true);
+    window.setTimeout(() => {
+      outputBarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
     setUploadError('');
     setUploadSuccess('');
     setCloudIssues([]);
@@ -850,35 +857,44 @@ export const StJosephCodePage: React.FC = () => {
       return;
     }
 
-    if (!report.passed) {
+    if (!activeSketch.code.trim()) {
       setCloudState('failed');
-      setUploadError('Fix the highlighted problem line(s) below before compiling.');
+      setUploadError('Editor is empty. Load a starter sketch or paste Arduino code first.');
+      setConsoleLogs(['ERROR: Editor is empty — nothing to compile.']);
+      return;
+    }
+
+    const pinSafetyErrors = report.diagnostics.filter(
+      (d) => d.level === 'error' && /Physical Safety Block/i.test(d.message)
+    );
+    if (pinSafetyErrors.length > 0) {
+      setCloudState('failed');
+      setUploadError('Physical Safety Block: Fix the unsafe pin error(s) below before compiling.');
       setConsoleLogs([
-        `Pre-compile check on "${activeSketch.name}" (${currentBoard.label}):`,
-        ...report.diagnostics.map((d) =>
-          d.level === 'error'
-            ? `ERROR: ${d.line ? `Line ${d.line}: ` : ''}${d.message}`
-            : d.level === 'warn'
-              ? `WARNING: ${d.line ? `Line ${d.line}: ` : ''}${d.message}`
-              : d.message
-        ),
+        `Pre-compile safety check on "${activeSketch.name}" (${currentBoard.label}):`,
+        ...pinSafetyErrors.map((d) => `ERROR: ${d.line ? `Line ${d.line}: ` : ''}${d.message}`),
       ]);
-      const firstErrLine = report.diagnostics.find((d) => d.level === 'error' && d.line)?.line;
+      const firstErrLine = pinSafetyErrors.find((d) => d.line)?.line;
       if (firstErrLine) handleJumpToProblemLine(firstErrLine);
       return;
     }
 
-    if (cloudConfigured === false) {
-      setCloudState('idle');
-      setViewMode('flasher');
-      return;
-    }
+    const currentSketchSignature = `${activeSketch.board}::${activeSketch.code}`;
 
+    // Always stay on the code screen and attempt real cloud compile directly (never redirect to Flasher).
     setCloudState('starting');
     cloudStartedAtRef.current = Date.now();
+    const preCheckNotes = report.diagnostics
+      .filter((d) => d.level === 'error' || d.level === 'warn')
+      .slice(0, 6)
+      .map((d) => `[00:00] NOTE: ${d.line ? `Line ${d.line}: ` : ''}${d.message}`);
     setConsoleLogs([
-      `[00:00] Starting real Arduino compile for "${activeSketch.name}" (${currentBoard.label})...`,
+      `[00:00] Starting real Arduino C++ compile for "${activeSketch.name}" (${currentBoard.label})...`,
       `[00:00] Sending sketch (${new Blob([activeSketch.code]).size} bytes) to GitHub Online Compiler...`,
+      ...preCheckNotes,
+      ...(cloudConfigured === false
+        ? ['[00:00] Checking server compiler connection...']
+        : []),
     ]);
 
     cloudClockTimerRef.current = window.setInterval(() => {
@@ -951,10 +967,12 @@ export const StJosephCodePage: React.FC = () => {
                 minute: '2-digit',
                 second: '2-digit',
               });
+              setCloudConfigured(true);
               setLatestCloudBin({
                 file: downloaded.file,
                 flashOffset: downloaded.flashOffset,
                 compiledAt,
+                signature: currentSketchSignature,
               });
               setFlashFiles([
                 {
@@ -974,7 +992,7 @@ export const StJosephCodePage: React.FC = () => {
               );
               return;
             }
-            if (st.conclusion === 'success' && !st.artifactReady) {
+            if (st.conclusion === 'success' && !st.artifactReady && attempt < 90) {
               cloudPollTimerRef.current = window.setTimeout(() => {
                 void pollOnce(attempt + 1);
               }, 3500);
@@ -1020,9 +1038,18 @@ export const StJosephCodePage: React.FC = () => {
     } catch (err) {
       clearCloudTimers();
       setCloudState('failed');
-      const msg = err instanceof Error ? err.message : 'Could not start online compile.';
-      setUploadError(msg);
-      logTimed(`ERROR: ${msg}`);
+      const rawMsg = err instanceof Error ? err.message : 'Could not start online compile.';
+      const isUnconfigured = /not linked|GITHUB_COMPILE|Settings/i.test(rawMsg);
+      if (isUnconfigured) {
+        setCloudConfigured(false);
+        const friendly =
+          'Online C++ compiler is not active on this preview URL (it runs on your live Render site where GITHUB_COMPILE_TOKEN and GITHUB_COMPILE_REPO are set).';
+        setUploadError(friendly);
+        logTimed(`ERROR: ${friendly}`);
+      } else {
+        setUploadError(rawMsg);
+        logTimed(`ERROR: ${rawMsg}`);
+      }
     }
   };
 
@@ -1056,9 +1083,26 @@ export const StJosephCodePage: React.FC = () => {
   ) => {
     const mode = forcedMode ?? uploadTransport;
     setBottomPane('output');
+    setOutputOpen(true);
     setUploadError('');
     setUploadSuccess('');
     setUploadProgress(0);
+
+    // Native Arduino C++ (.bin) mode — DEFAULT for ESP32 / ESP32-S3 / ESP32-C3 (no MicroPython!)
+    if (!fromConverter && uploadEngine === 'arduino' && isCloudCompileBoardSupported(activeSketch.board)) {
+      if (mode === 'ota') {
+        setFlashTransport('ota');
+        setViewMode('flasher');
+        return;
+      }
+      const sig = `${activeSketch.board}::${activeSketch.code}`;
+      if (latestCloudBin && latestCloudBin.signature === sig) {
+        await handleInlineFlashCompiledBin(latestCloudBin.file, latestCloudBin.flashOffset, filterMode);
+        return;
+      }
+      await handleInlineCloudCompile();
+      return;
+    }
 
     // Mandatory pre-upload Safety & Syntax Gate
     if (!fromConverter) {
@@ -1550,6 +1594,31 @@ export const StJosephCodePage: React.FC = () => {
                   </span>
                 </button>
 
+                <div className="inline-flex items-center p-0.5 bg-slate-200/80 rounded-lg border border-slate-300 shrink-0" role="group" aria-label="Firmware mode">
+                  <button
+                    type="button"
+                    onClick={() => setUploadEngine('arduino')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap ${
+                      uploadEngine === 'arduino'
+                        ? 'bg-white text-emerald-800 shadow-2xs'
+                        : 'text-slate-600 hover:text-[#1F2328]'
+                    }`}
+                  >
+                    <span>C++ (.bin)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadEngine('micropython')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap ${
+                      uploadEngine === 'micropython'
+                        ? 'bg-white text-[#075985] shadow-2xs'
+                        : 'text-slate-600 hover:text-[#1F2328]'
+                    }`}
+                  >
+                    <span>MicroPython</span>
+                  </button>
+                </div>
+
                 <div className="inline-flex items-center p-0.5 bg-slate-200/80 rounded-lg border border-slate-300 shrink-0" role="group" aria-label="Upload connection method">
                   <button
                     type="button"
@@ -1593,11 +1662,18 @@ export const StJosephCodePage: React.FC = () => {
                   <span>
                     {uploadBusy
                       ? `Uploading ${uploadProgress}%`
-                      : !currentBoard.directWebUpload
-                        ? 'Check & Save'
-                        : uploadTransport === 'ota'
-                          ? 'Upload OTA'
-                          : 'Upload OTG'}
+                      : uploadEngine === 'arduino' && isCloudCompileBoardSupported(activeSketch.board)
+                        ? uploadTransport === 'ota'
+                          ? 'OTA .bin'
+                          : latestCloudBin &&
+                              latestCloudBin.signature === `${activeSketch.board}::${activeSketch.code}`
+                            ? 'Flash .bin OTG'
+                            : 'Compile & Upload'
+                        : !currentBoard.directWebUpload
+                          ? 'Check & Save'
+                          : uploadTransport === 'ota'
+                            ? 'Upload OTA (py)'
+                            : 'Upload OTG (py)'}
                   </span>
                 </button>
 
@@ -1675,6 +1751,41 @@ export const StJosephCodePage: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* Compact live compile/error strip right under toolbar so feedback is always visible */}
+            {(cloudState === 'starting' || cloudState === 'polling' || (cloudState === 'failed' && uploadError)) && (
+              <div
+                className={`border-b px-3 sm:px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  cloudState === 'failed'
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : 'bg-sky-50 border-sky-200 text-[#075985]'
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0 font-semibold">
+                  {cloudState === 'failed' ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="truncate">
+                    {cloudState === 'failed'
+                      ? uploadError
+                      : `Compiling "${activeSketch.name}" on GitHub Actions (${formatElapsedShort(cloudElapsedSec)})...`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBottomPane('output');
+                    setOutputOpen(true);
+                    outputBarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  }}
+                  className="text-[11px] font-bold underline shrink-0"
+                >
+                  View Output ↓
+                </button>
+              </div>
+            )}
 
             {/* Wi-Fi OTA Settings Bar when OTA Wi-Fi upload mode is selected */}
             {uploadTransport === 'ota' && (
@@ -1845,7 +1956,7 @@ export const StJosephCodePage: React.FC = () => {
             )}
 
             {/* ArduinoDroid-style Collapsible Output Bar & Live Compile/Upload Console */}
-            <div className="bg-[#F8FAFC] border-t border-slate-200">
+            <div ref={outputBarRef} className="bg-[#F8FAFC] border-t border-slate-200">
               <div className="bg-[#F1F5F9] px-3 sm:px-4 py-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <button
@@ -2024,7 +2135,10 @@ export const StJosephCodePage: React.FC = () => {
                   )}
 
                   {/* Freshly Compiled .bin ready right inside the code screen Output */}
-                  {latestCloudBin && (
+                  {latestCloudBin && (() => {
+                    const isStaleBin =
+                      latestCloudBin.signature !== `${activeSketch.board}::${activeSketch.code}`;
+                    return (
                     <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-emerald-900 font-mono break-all">
@@ -2032,6 +2146,7 @@ export const StJosephCodePage: React.FC = () => {
                         </p>
                         <p className="text-[11px] text-emerald-800 font-mono">
                           {Math.max(1, Math.round(latestCloudBin.file.size / 1024))} KB · Offset {latestCloudBin.flashOffset} · 0xE9 Verified · {latestCloudBin.compiledAt}
+                          {isStaleBin ? ' · Outdated (code changed)' : ''}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2059,7 +2174,8 @@ export const StJosephCodePage: React.FC = () => {
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {uploadError && (
                     <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-2.5">
@@ -2073,7 +2189,7 @@ export const StJosephCodePage: React.FC = () => {
                           <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>{copiedErrorForAi ? 'Copied!' : 'Copy Error for AI / Web'}</span>
                         </button>
-                        {/micropython|\.bin|repl/i.test(uploadError) && (
+                        {uploadEngine === 'micropython' && /micropython|repl/i.test(uploadError) && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2088,7 +2204,7 @@ export const StJosephCodePage: React.FC = () => {
                             className="inline-flex items-center gap-1.5 rounded-md bg-[#075985] hover:bg-[#0C4A6E] px-3 py-1.5 text-xs font-semibold text-white transition-colors"
                           >
                             <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Open Cloud Compile / .bin Flasher</span>
+                            <span>Open .bin Flasher</span>
                           </button>
                         )}
                         <button
@@ -2100,7 +2216,12 @@ export const StJosephCodePage: React.FC = () => {
                           <span>Save .ino File</span>
                         </button>
                       </div>
-                      {/usb|webusb|web serial|device|port|chrome|otg|cable|driver|blocked/i.test(uploadError) && (
+                      {/usb|webusb|web serial|device|port|chrome|otg|cable|driver|blocked/i.test(uploadError) && (() => {
+                        const hasMatchingCloudBin =
+                          uploadEngine === 'arduino' &&
+                          latestCloudBin !== null &&
+                          latestCloudBin.signature === `${activeSketch.board}::${activeSketch.code}`;
+                        return (
                         <UsbTroublePanel
                           webUsbSupported={webUsbSupported}
                           webSerialSupported={webSerialSupported}
@@ -2108,7 +2229,7 @@ export const StJosephCodePage: React.FC = () => {
                           onChangeUsbApiMode={setUsbApiMode}
                           disabled={uploadBusy}
                           onScanAllUsb={() => {
-                            if (latestCloudBin) {
+                            if (hasMatchingCloudBin && latestCloudBin) {
                               void handleInlineFlashCompiledBin(
                                 latestCloudBin.file,
                                 latestCloudBin.flashOffset,
@@ -2119,12 +2240,13 @@ export const StJosephCodePage: React.FC = () => {
                             }
                           }}
                           scanAllLabel={
-                            latestCloudBin
+                            hasMatchingCloudBin
                               ? 'Retry Flash (Show All USB)'
                               : 'Retry Upload (Show All USB)'
                           }
                         />
-                      )}
+                        );
+                      })()}
                     </div>
                   )}
                   {uploadSuccess && (

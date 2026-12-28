@@ -275,7 +275,7 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
               onCompiledBinReady(downloaded.file, downloaded.flashOffset, false);
               return;
             }
-            if (st.conclusion === 'success' && !st.artifactReady) {
+            if (st.conclusion === 'success' && !st.artifactReady && attempt < 90) {
               // Artifact finalizing; poll again shortly
               pollTimerRef.current = window.setTimeout(() => {
                 void pollOnce(attempt + 1);
