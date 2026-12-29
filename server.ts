@@ -805,18 +805,18 @@ async function startServer() {
   }
 
   function getGithubEnvKeyHints(secretParsedKeys: string[]): string[] {
-    // Only returns variable NAMES (never values) matching GitHub/compile/token keywords to diagnose Render typos.
+    // Only returns user-defined variable NAMES (never values) to diagnose missing or misspelled keys on Render.
+    const systemKeyPattern =
+      /^(?:npm_|NODE_|RENDER|PATH$|HOME$|PWD$|OLDPWD$|USER$|LOGNAME$|SHELL$|TERM$|COLORTERM$|FORCE_COLOR$|LANG$|LC_|HOSTNAME$|HOST$|PORT$|XDG_|SHLVL$|_$|INIT_CWD$|COLOR$|EDITOR$|PNPM_|YARN_|BUN_|NVM_|COREPACK_|TMPDIR$|TEMP$|TMP$|TZ$|SSL_|GPG_|DEBIAN_|APT_|UID$|GID$|LS_COLORS$|IS_PULL_REQUEST$)/i;
     const matches: string[] = [];
     for (const key of Object.keys(process.env)) {
       const clean = key.trim();
-      if (/^RENDER_/i.test(clean)) continue;
-      if (/(?:github|git|gh|compile|repo|token|pat|workflow|esp_compile)/i.test(clean)) {
-        matches.push(clean.slice(0, 64));
-      }
-      if (matches.length >= 10) break;
+      if (!clean || systemKeyPattern.test(clean)) continue;
+      matches.push(clean.slice(0, 64));
+      if (matches.length >= 15) break;
     }
     for (const k of secretParsedKeys) {
-      if (!matches.includes(k) && matches.length < 10) {
+      if (!matches.includes(k) && matches.length < 15) {
         matches.push(k);
       }
     }
