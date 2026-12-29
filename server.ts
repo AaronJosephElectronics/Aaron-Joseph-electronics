@@ -1546,9 +1546,9 @@ async function startServer() {
       appleIcon: '/st-joseph-code-apple.png',
       icon: '/st-joseph-code-192.png',
       socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-code-512.png',
-      title: 'St. Joseph Code — Code, Compile & Upload to ESP32 via Phone OTG (No Ads)',
+      title: 'St. Joseph Code — Sketch, Compile & Upload via USB OTG (No Ads, No Limits)',
       description:
-        'Code, compile, and upload to ESP32 from your phone via USB OTG. No ads, no upload limits — includes real arduino-cli cloud compiling, .bin flashing, Wi-Fi OTA, pin safety checks, and live Serial Monitor.',
+        'One of the only free web apps where you can write sketches, compile real ESP32 C++ (.bin) firmware, and upload through USB OTG — with no ads and no limits.',
       appTitle: 'St. Joseph Code',
     },
   };

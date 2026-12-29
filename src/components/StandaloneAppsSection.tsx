@@ -39,13 +39,13 @@ const STANDALONE_CARDS = [
     key: 'code' as const,
     view: 'st-joseph-code' as const,
     title: 'St. Joseph Code',
-    subtitle: 'Safe Arduino & ESP32 IDE · 0 Ads, 0 Limits',
+    subtitle: 'Sketch, Compile & Upload via USB OTG · No Ads, No Limits',
     description:
-      'Write, verify, and upload unlimited sketches over USB with hardware pin safety checks and a live Serial Monitor — zero ads and zero compile limits.',
+      'One of the only apps where you can sketch, compile real ESP32 .bin firmware, and upload straight through USB OTG — with no ads and no compile or upload limits.',
     highlights: [
-      '0 ads & unlimited sketches, compiles & USB uploads',
+      'No ads & no limits — write, compile .bin & flash via OTG',
       'Hardware Safety Shield blocks hazardous ESP32 pins & bad .bin files',
-      'Arduino IDE + MicroPython + Safe .bin Flasher & Serial Monitor',
+      'Arduino IDE + MicroPython + Live .bin Flasher & Serial Monitor',
     ],
   },
 ];

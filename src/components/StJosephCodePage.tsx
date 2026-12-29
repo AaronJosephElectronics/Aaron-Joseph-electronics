@@ -1482,13 +1482,13 @@ export const StJosephCodePage: React.FC = () => {
             <StandaloneAppIcon app="code" size="sm" />
             <div className="space-y-0.5 min-w-0">
               <p className="text-xs font-semibold text-[#075985]">
-                No Ads · No Upload Limits · Phone USB OTG &amp; Wi-Fi OTA
+                One of the Only Free Web Apps · Sketch, Compile &amp; Upload via USB OTG · No Ads, No Limits
               </p>
               <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#1F2328] tracking-normal">
                 St. Joseph Code
               </h1>
               <p className="text-xs sm:text-sm text-slate-600">
-                Code, compile &amp; upload to ESP32 from your phone via OTG — with real cloud C++ compiling (arduino-cli), .bin flashing, pin safety checks &amp; Serial Monitor.
+                Write sketches, compile real ESP32 C++ (.bin) firmware with live steps, and upload straight through USB OTG — with zero ads and zero compile or upload limits.
               </p>
             </div>
           </div>
