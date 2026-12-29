@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -718,7 +719,72 @@ async function startServer() {
     return trimmed;
   }
 
-  function findCloudEnvValue(canonicalName: string): string {
+  function readRenderSecretsMap(): { values: Record<string, string>; fileNames: string[]; parsedKeys: string[] } {
+    const values: Record<string, string> = {};
+    const fileNames: string[] = [];
+    const parsedKeys: string[] = [];
+
+    const tryAddParsed = (rawText: string) => {
+      try {
+        const parsed = dotenv.parse(rawText);
+        for (const [k, v] of Object.entries(parsed)) {
+          const upper = k.trim().toUpperCase();
+          if (upper && typeof v === 'string' && v.trim()) {
+            values[upper] = stripWrappingQuotes(v);
+            if (!parsedKeys.includes(k.trim())) parsedKeys.push(k.trim().slice(0, 64));
+          }
+        }
+      } catch {
+        // ignore malformed lines
+      }
+    };
+
+    const secretDirs = ['/etc/secrets', process.cwd()];
+    for (const dir of secretDirs) {
+      if (!fs.existsSync(dir)) continue;
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isFile()) continue;
+          const base = entry.name;
+          if (dir === '/etc/secrets' && fileNames.length < 10) {
+            fileNames.push(base.slice(0, 64));
+          }
+          const isDotEnvLike =
+            base === '.env' ||
+            base === '.env.local' ||
+            base === '.env.production' ||
+            (dir === '/etc/secrets' && (/^(?:\.?env(?:\..*)?|.*\.env)$/i.test(base)));
+          const isDirectKeyFile =
+            dir === '/etc/secrets' &&
+            /^(?:GITHUB_COMPILE_TOKEN|GITHUB_COMPILE_REPO|GITHUB_COMPILE_WORKFLOW|GITHUB_COMPILE_REF)$/i.test(base);
+
+          if (!isDotEnvLike && !isDirectKeyFile) continue;
+
+          const fullPath = path.join(dir, base);
+          const stat = fs.statSync(fullPath);
+          if (stat.size > 16 * 1024) continue;
+          const content = fs.readFileSync(fullPath, 'utf8');
+
+          if (isDirectKeyFile && !content.includes('=')) {
+            const val = stripWrappingQuotes(content);
+            if (val) values[base.toUpperCase()] = val;
+          } else {
+            tryAddParsed(content);
+          }
+        }
+      } catch {
+        // ignore unreadable secret dir
+      }
+    }
+
+    return { values, fileNames, parsedKeys };
+  }
+
+  function findCloudEnvValue(
+    canonicalName: string,
+    secretFileValues: Record<string, string>
+  ): string {
     const exact = process.env[canonicalName];
     if (typeof exact === 'string' && exact.trim()) {
       return stripWrappingQuotes(exact);
@@ -732,32 +798,44 @@ async function startServer() {
         }
       }
     }
+    if (secretFileValues[targetUpper]) {
+      return secretFileValues[targetUpper];
+    }
     return '';
   }
 
-  function getGithubEnvKeyHints(): string[] {
-    // Only returns variable NAMES (never values) matching GitHub/compile prefixes to diagnose typos on Render.
+  function getGithubEnvKeyHints(secretParsedKeys: string[]): string[] {
+    // Only returns variable NAMES (never values) matching GitHub/compile/token keywords to diagnose Render typos.
     const matches: string[] = [];
     for (const key of Object.keys(process.env)) {
-      if (/^(?:vite_)?(?:github|gh|compile|git_compile|esp_compile)/i.test(key.trim())) {
-        matches.push(key.slice(0, 64));
+      const clean = key.trim();
+      if (/^RENDER_/i.test(clean)) continue;
+      if (/(?:github|git|gh|compile|repo|token|pat|workflow|esp_compile)/i.test(clean)) {
+        matches.push(clean.slice(0, 64));
       }
-      if (matches.length >= 8) break;
+      if (matches.length >= 10) break;
+    }
+    for (const k of secretParsedKeys) {
+      if (!matches.includes(k) && matches.length < 10) {
+        matches.push(k);
+      }
     }
     return matches;
   }
 
   function getCloudCompileEnv() {
-    const token = findCloudEnvValue('GITHUB_COMPILE_TOKEN');
-    const rawRepo = findCloudEnvValue('GITHUB_COMPILE_REPO');
+    const secrets = readRenderSecretsMap();
+    const token = findCloudEnvValue('GITHUB_COMPILE_TOKEN', secrets.values);
+    const rawRepo = findCloudEnvValue('GITHUB_COMPILE_REPO', secrets.values);
     const repo = rawRepo
+      .replace(/\\/g, '/')
       .replace(/^https?:\/\/(?:www\.)?github\.com\//i, '')
       .replace(/^(?:www\.)?github\.com\//i, '')
       .replace(/\.git$/i, '')
       .replace(/\/(?:tree|blob|actions|settings|issues|pulls)\/.*$/i, '')
       .replace(/\/+$/, '');
-    const workflow = findCloudEnvValue('GITHUB_COMPILE_WORKFLOW') || 'compile-esp32.yml';
-    const rawRef = findCloudEnvValue('GITHUB_COMPILE_REF');
+    const workflow = findCloudEnvValue('GITHUB_COMPILE_WORKFLOW', secrets.values) || 'compile-esp32.yml';
+    const rawRef = findCloudEnvValue('GITHUB_COMPILE_REF', secrets.values);
     const ref = rawRef || 'main';
 
     const validRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
@@ -781,7 +859,7 @@ async function startServer() {
     }
 
     const configured = Boolean(token && validRepo && validWorkflow && validRef);
-    const envKeyHints = configured ? [] : getGithubEnvKeyHints();
+    const envKeyHints = configured ? [] : getGithubEnvKeyHints(secrets.parsedKeys);
 
     return {
       configured,
@@ -792,6 +870,8 @@ async function startServer() {
       explicitRef: Boolean(rawRef),
       issues,
       envKeyHints,
+      secretFilesFound: configured ? [] : secrets.fileNames,
+      renderService: process.env.RENDER_SERVICE_NAME || null,
     };
   }
 
@@ -928,6 +1008,8 @@ async function startServer() {
       workflow: env.workflow,
       issues: env.configured ? [] : env.issues,
       detectedKeyNames: env.configured ? [] : env.envKeyHints,
+      secretFilesFound: env.configured ? [] : env.secretFilesFound,
+      renderService: env.renderService,
     });
   });
 
@@ -938,11 +1020,13 @@ async function startServer() {
       const keyHintText =
         env.envKeyHints.length > 0
           ? ` Found similar key name(s): ${env.envKeyHints.join(', ')}. Rename them to GITHUB_COMPILE_TOKEN and GITHUB_COMPILE_REPO.`
-          : ' No GITHUB_* variables reached this server (make sure they are saved under Environment Variables on this Web Service, not Secret Files or a different service).';
+          : ` No GITHUB_* variables reached${env.renderService ? ` Render service "${env.renderService}"` : ' this server'} (save them under Environment Variables on this exact Web Service and click Save, rebuild, and deploy).`;
       res.status(503).json({
         error: `Online compiler is not active on this server: ${detail}.${keyHintText}`,
         issues: env.issues,
         detectedKeyNames: env.envKeyHints,
+        secretFilesFound: env.secretFilesFound,
+        renderService: env.renderService,
       });
       return;
     }
