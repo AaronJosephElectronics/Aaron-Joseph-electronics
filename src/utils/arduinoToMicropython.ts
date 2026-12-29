@@ -47,7 +47,7 @@ int counter = 0;
 void setup() {
   pinMode(LED_PIN, OUTPUT);
   Serial.begin(115200);
-  Serial.println("NodeMCU-32S MicroPython Ready!");
+  Serial.println("NodeMCU-32S Ready!");
 }
 
 void loop() {

@@ -188,6 +188,41 @@ async function selectFlasherPort(
   }
 }
 
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+async function performPostFlashHardReset(
+  transport: Transport,
+  portLike: TransportPort & {
+    setSignals?: (signals: { dataTerminalReady?: boolean; requestToSend?: boolean }) => Promise<void>;
+    getInfo?: () => { usbVendorId?: number; usbProductId?: number };
+  },
+  isEsp32NativeUsb: boolean
+): Promise<void> {
+  const sendSignals = async (dtr: boolean, rts: boolean) => {
+    if (typeof portLike.setSignals === 'function') {
+      await portLike.setSignals({ dataTerminalReady: dtr, requestToSend: rts });
+      return;
+    }
+    await transport.setDTR(dtr);
+    await transport.setRTS(rts);
+  };
+
+  // Release IO0 (DTR=false) and EN (RTS=false) first so there is no download-strap glitch.
+  await sendSignals(false, false);
+  await sleepMs(40);
+
+  // Pull EN LOW (RTS=true) while IO0 stays HIGH (DTR=false) long enough to discharge EN RC caps.
+  await sendSignals(false, true);
+  await sleepMs(isEsp32NativeUsb ? 100 : 180);
+
+  // Release EN HIGH (RTS=false) while keeping IO0 HIGH (DTR=false) -> boots user sketch from flash!
+  await sendSignals(false, false);
+  await transport.setDTR(false).catch(() => undefined);
+  await sleepMs(100);
+}
+
 export async function flashEsp32FirmwareBins(options: EspFlashOptions): Promise<string> {
   if (options.files.length === 0) {
     throw new Error('Please choose at least one .bin firmware file first.');
@@ -230,6 +265,12 @@ export async function flashEsp32FirmwareBins(options: EspFlashOptions): Promise<
     filterMode
   );
   options.onLog(`Selected ${label} (${isWebUsb ? 'WebUSB OTG' : 'Web Serial'})`);
+
+  if (parsedEntries.length === 1 && parsedEntries[0].address === 0x10000) {
+    options.onLog(
+      'Note: Flashing app-only binary at 0x10000. If MicroPython was on this ESP32 before, flash a .merged.bin at 0x0 so bootloader & partitions match.'
+    );
+  }
 
   const transport = new Transport(serialPortLike, false);
   let chipName = 'ESP32';
@@ -286,10 +327,25 @@ export async function flashEsp32FirmwareBins(options: EspFlashOptions): Promise<
       },
     });
 
-    options.onLog('Flash verified! Resetting board...');
-    await loader.after('hard_reset');
+    options.onLog('Flash verified! Resetting ESP32 (pulsing EN pin)...');
+    const portMeta = serialPortLike as TransportPort & {
+      setSignals?: (signals: { dataTerminalReady?: boolean; requestToSend?: boolean }) => Promise<void>;
+      getInfo?: () => { usbVendorId?: number; usbProductId?: number };
+    };
+    const isNativeUsb = portMeta.getInfo?.()?.usbVendorId === 0x303a;
+
+    // esptool-js HardReset skips pulsing RTS=true and can leave _DTR_state=true (IO0=LOW).
+    // Always run a real EN LOW->HIGH reset with IO0=HIGH so user firmware starts immediately.
+    await loader.after('hard_reset').catch(() => undefined);
+    try {
+      await performPostFlashHardReset(transport, portMeta, Boolean(isNativeUsb));
+      options.onLog('ESP32 hardware reset pulse complete — firmware booted!');
+    } catch {
+      options.onLog('Board reset sent (press the ESP32 EN/RST button once if your board needs manual reset).');
+    }
+
     options.onLog(
-      `Successfully flashed ${parsedEntries.length} file(s) onto ${chipName}! If your board does not reboot on its own, press its EN/RST button once (or replug USB) before clicking Upload OTG.`
+      `Successfully flashed ${parsedEntries.length} file(s) onto ${chipName}! Open Serial Monitor (115200 baud) to watch output.`
     );
     return chipName;
   } finally {

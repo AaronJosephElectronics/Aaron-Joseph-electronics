@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Plug,
+  RotateCcw,
   Send,
   Terminal,
   Trash2,
@@ -33,6 +34,7 @@ export const SerialHubSection: React.FC = () => {
     usbStatus,
     connectUsb,
     disconnectUsb,
+    resetUsbBoard,
     bleSupported,
     bleConnected,
     bleDeviceName,
@@ -258,13 +260,24 @@ export const SerialHubSection: React.FC = () => {
                         <span>Connect USB Device</span>
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => void disconnectUsb()}
-                        className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#1F2328] hover:bg-slate-700 rounded-lg transition-colors"
-                      >
-                        <span>Disconnect USB</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void resetUsbBoard()}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold text-[#075985] bg-[#F0F9FF] hover:bg-sky-100 border border-[#075985]/30 rounded-lg transition-colors"
+                          title="Pulse ESP32 EN pin to restart sketch"
+                        >
+                          <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                          <span>Reset (EN)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void disconnectUsb()}
+                          className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#1F2328] hover:bg-slate-700 rounded-lg transition-colors"
+                        >
+                          <span>Disconnect USB</span>
+                        </button>
+                      </>
                     )}
                   </div>
 

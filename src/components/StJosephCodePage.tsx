@@ -69,6 +69,7 @@ import { UsbTroublePanel } from './UsbTroublePanel';
 import {
   buildAiErrorReport,
   CloudCompileStep,
+  CompiledBinRecord,
   downloadCloudCompileBinary,
   getCloudCompileConfig,
   isCloudCompileBoardSupported,
@@ -315,6 +316,7 @@ export const StJosephCodePage: React.FC = () => {
     setUsbApiMode,
     connectUsb,
     disconnectUsb,
+    resetUsbBoard,
     logs: serialLogs,
     clearLogs: clearSerialLogs,
     sendMessage,
@@ -402,6 +404,7 @@ export const StJosephCodePage: React.FC = () => {
     compiledAt: string;
     signature: string;
   } | null>(null);
+  const [compiledBins, setCompiledBins] = useState<CompiledBinRecord[]>([]);
   const cloudPollTimerRef = useRef<number | null>(null);
   const cloudClockTimerRef = useRef<number | null>(null);
   const cloudStartedAtRef = useRef<number>(0);
@@ -767,6 +770,56 @@ export const StJosephCodePage: React.FC = () => {
     }
   };
 
+  const formatStepDuration = (step: CloudCompileStep): string | null => {
+    if (!step.startedAt) return null;
+    const startMs = Date.parse(step.startedAt);
+    if (!Number.isFinite(startMs)) return null;
+    const endMs = step.completedAt ? Date.parse(step.completedAt) : Date.now();
+    if (!Number.isFinite(endMs) || endMs < startMs) return null;
+    const secs = Math.max(0, Math.round((endMs - startMs) / 1000));
+    return `${secs}s`;
+  };
+
+  const loadFileIntoFlasher = async (
+    file: File,
+    flashOffset: string,
+    logNote?: string
+  ): Promise<FlashFileEntry> => {
+    const entry: FlashFileEntry = {
+      id: `cloud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      file,
+      addressHex: flashOffset,
+    };
+    const sig = await verifyEspBinSignature(file, flashOffset);
+    setFlashTransport('otg');
+    setDefaultOffsetHex(flashOffset);
+    setFlashFiles([entry]);
+    setBinSignatures({ [entry.id]: sig.detectedKind });
+    setFlashError(sig.valid ? '' : sig.reason || 'Warning: Check binary header before flashing.');
+    setFlashDoneChip('');
+    if (logNote) {
+      setFlashLogs((prev) => [...prev.slice(-80), sanitizeSerialText(logNote)]);
+    }
+    return entry;
+  };
+
+  const registerCompiledBin = async (record: CompiledBinRecord, syncFlashFiles = true) => {
+    setCompiledBins((prev) => [record, ...prev.filter((item) => item.id !== record.id)].slice(0, 10));
+    setLatestCloudBin({
+      file: record.file,
+      flashOffset: record.flashOffset,
+      compiledAt: record.compiledAt,
+      signature: record.signature,
+    });
+    if (syncFlashFiles) {
+      await loadFileIntoFlasher(
+        record.file,
+        record.flashOffset,
+        `Loaded compiled "${record.file.name}" (${record.boardLabel}) at offset ${record.flashOffset}.`
+      );
+    }
+  };
+
   const handleDownloadLatestCloudBin = () => {
     if (!latestCloudBin) return;
     const url = URL.createObjectURL(latestCloudBin.file);
@@ -816,7 +869,9 @@ export const StJosephCodePage: React.FC = () => {
       });
       setUploadProgress(100);
       setFlashDoneChip(chipName);
-      setUploadSuccess(`Done uploading "${file.name}" to ${chipName} via USB OTG!`);
+      setUploadSuccess(
+        `Done uploading "${file.name}" to ${chipName} via USB OTG! Open Serial Monitor (115200 baud) to watch messages.`
+      );
       pushIdeConsoleLine(`✓ Done uploading "${file.name}" to ${chipName}!`);
       addSystemLog(`St. Joseph Code flashed ${file.name} via USB OTG`, 'usb');
     } catch (err) {
@@ -883,6 +938,12 @@ export const StJosephCodePage: React.FC = () => {
 
     // Always stay on the code screen and attempt real cloud compile directly (never redirect to Flasher).
     setCloudState('starting');
+    setCloudSteps([
+      { name: 'Send sketch to compiler queue', status: 'in_progress', conclusion: null },
+      { name: 'Assign GitHub Actions runner', status: 'queued', conclusion: null },
+      { name: 'Compile ESP32 C++ (.merged.bin)', status: 'queued', conclusion: null },
+      { name: 'Package verified .bin artifact', status: 'queued', conclusion: null },
+    ]);
     cloudStartedAtRef.current = Date.now();
     const preCheckNotes = report.diagnostics
       .filter((d) => d.level === 'error' || d.level === 'warn')
@@ -913,12 +974,23 @@ export const StJosephCodePage: React.FC = () => {
         sketchName: activeSketch.name,
       });
       setCloudState('polling');
+      setCloudSteps([
+        { name: 'Send sketch to compiler queue', status: 'completed', conclusion: 'success' },
+        { name: 'Assign GitHub Actions runner', status: 'in_progress', conclusion: null },
+        { name: 'Compile ESP32 C++ (.merged.bin)', status: 'queued', conclusion: null },
+        { name: 'Package verified .bin artifact', status: 'queued', conclusion: null },
+      ]);
       logTimed(`Queued on GitHub Actions (job ${started.jobId.slice(0, 8)}). Waiting for runner...`);
+
+      let currentRunUrl: string | null = null;
 
       const pollOnce = async (attempt: number) => {
         try {
           const st = await pollCloudCompileStatus(started.jobId);
-          if (st.htmlUrl) setCloudRunUrl(st.htmlUrl);
+          if (st.htmlUrl) {
+            currentRunUrl = st.htmlUrl;
+            setCloudRunUrl(st.htmlUrl);
+          }
 
           if (Array.isArray(st.steps) && st.steps.length > 0) {
             setCloudSteps(st.steps);
@@ -952,7 +1024,7 @@ export const StJosephCodePage: React.FC = () => {
             setConsoleLogs((prev) => [
               ...prev.slice(-100),
               '--- arduino-cli compiler output ---',
-              ...st.compilerLogs!.slice(-90).map((l) => sanitizeSerialText(l)),
+              ...st.compilerLogs!.slice(-120).map((l) => sanitizeSerialText(l)),
               '-----------------------------------',
             ]);
           }
@@ -968,34 +1040,30 @@ export const StJosephCodePage: React.FC = () => {
                 second: '2-digit',
               });
               setCloudConfigured(true);
-              setLatestCloudBin({
+              const record: CompiledBinRecord = {
+                id: `${started.jobId}-${Date.now()}`,
                 file: downloaded.file,
                 flashOffset: downloaded.flashOffset,
+                boardLabel: currentBoard.label,
                 compiledAt,
+                runUrl: currentRunUrl,
                 signature: currentSketchSignature,
-              });
-              setFlashFiles([
-                {
-                  id: `cloud-${Date.now()}`,
-                  file: downloaded.file,
-                  addressHex: downloaded.flashOffset,
-                },
-              ]);
-              setDefaultOffsetHex(downloaded.flashOffset);
+              };
+              await registerCompiledBin(record, true);
               setCloudState('ready');
               const kb = Math.max(1, Math.round(downloaded.file.size / 1024));
               logTimed(
                 `✓ Done compiling! "${downloaded.file.name}" (${kb} KB · offset ${downloaded.flashOffset} · 0xE9 OK)`
               );
               setUploadSuccess(
-                `Compiled "${downloaded.file.name}" (${kb} KB)! Tap "Flash USB OTG" below to upload it straight to your ESP32.`
+                `Compiled "${downloaded.file.name}" (${kb} KB)! Tap "Flash USB OTG" below or open ".bin Flasher" to upload it to your ESP32.`
               );
               return;
             }
-            if (st.conclusion === 'success' && !st.artifactReady && attempt < 90) {
+            if (st.conclusion === 'success' && !st.artifactReady && attempt < 150) {
               cloudPollTimerRef.current = window.setTimeout(() => {
                 void pollOnce(attempt + 1);
-              }, 3500);
+              }, 2000);
               return;
             }
             clearCloudTimers();
@@ -1006,19 +1074,19 @@ export const StJosephCodePage: React.FC = () => {
             return;
           }
 
-          if (attempt >= 90) {
+          if (attempt >= 150) {
             clearCloudTimers();
             setCloudState('failed');
-            setUploadError('Timed out waiting for the build runner after 7.5 minutes.');
+            setUploadError('Timed out waiting for the build runner after 6 minutes.');
             logTimed('ERROR: Timed out waiting for GitHub Actions runner.');
             return;
           }
 
           cloudPollTimerRef.current = window.setTimeout(() => {
             void pollOnce(attempt + 1);
-          }, 4500);
+          }, 2000);
         } catch (err) {
-          if (attempt >= 90) {
+          if (attempt >= 150) {
             clearCloudTimers();
             setCloudState('failed');
             const msg = err instanceof Error ? err.message : 'Lost connection while polling build.';
@@ -1028,13 +1096,13 @@ export const StJosephCodePage: React.FC = () => {
           }
           cloudPollTimerRef.current = window.setTimeout(() => {
             void pollOnce(attempt + 1);
-          }, 5500);
+          }, 3000);
         }
       };
 
       cloudPollTimerRef.current = window.setTimeout(() => {
         void pollOnce(1);
-      }, 3500);
+      }, 2000);
     } catch (err) {
       clearCloudTimers();
       setCloudState('failed');
@@ -1363,17 +1431,11 @@ export const StJosephCodePage: React.FC = () => {
   };
 
   const handleCompiledBinReady = async (file: File, flashOffset: string, autoFlash: boolean) => {
-    const entry: FlashFileEntry = {
-      id: `cloud-${Date.now()}`,
+    const entry = await loadFileIntoFlasher(
       file,
-      addressHex: flashOffset,
-    };
-    setFlashTransport('otg');
-    setDefaultOffsetHex(flashOffset);
-    setFlashFiles([entry]);
-    setFlashError('');
-    setFlashDoneChip('');
-    setFlashLogs([`Loaded cloud-compiled "${file.name}" at offset ${flashOffset}.`]);
+      flashOffset,
+      `Loaded compiled "${file.name}" at offset ${flashOffset}.`
+    );
 
     if (!autoFlash) return;
 
@@ -2045,52 +2107,80 @@ export const StJosephCodePage: React.FC = () => {
 
               {outputOpen && (bottomPane === 'output' ? (
                 <div className="p-3.5 sm:p-4 bg-white space-y-2.5">
-                  {/* Live GitHub Actions compile step strip right on the code screen */}
+                  {/* Live Compilation Steps inside Output */}
                   {cloudSteps.length > 0 && (
-                    <div className="rounded-lg bg-[#F8FAFC] border border-slate-200 px-2.5 py-2 flex flex-wrap gap-1.5">
-                      {cloudSteps.map((step) => {
-                        const doneOk = step.status === 'completed' && step.conclusion === 'success';
-                        const doneErr =
-                          step.status === 'completed' &&
-                          step.conclusion &&
-                          step.conclusion !== 'success' &&
-                          step.conclusion !== 'skipped';
-                        const running = step.status === 'in_progress';
-                        return (
-                          <span
-                            key={step.name}
-                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
-                              doneOk
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                : doneErr
-                                  ? 'bg-rose-50 border-rose-200 text-rose-800'
-                                  : running
-                                    ? 'bg-[#F0F9FF] border-sky-300 text-[#075985]'
-                                    : 'bg-white border-slate-200 text-slate-500'
-                            }`}
-                          >
-                            {doneOk ? (
-                              <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            ) : doneErr ? (
-                              <XCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            ) : running ? (
-                              <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
-                            ) : null}
-                            <span>{step.name}</span>
+                    <div className="rounded-lg bg-[#F8FAFC] border border-slate-200 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-[#1F2328]">
+                          {(cloudState === 'starting' || cloudState === 'polling') && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#075985]" aria-hidden="true" />
+                          )}
+                          <span>Live Compilation Steps</span>
+                          <span className="font-mono font-normal text-[11px] text-slate-600">
+                            {cloudSteps.filter((s) => s.status === 'completed').length} / {cloudSteps.length}
+                            {cloudState === 'starting' || cloudState === 'polling'
+                              ? ` · ${formatElapsedShort(cloudElapsedSec)}`
+                              : ''}
                           </span>
-                        );
-                      })}
-                      {cloudRunUrl && (
-                        <a
-                          href={cloudRunUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold text-[#075985] hover:underline"
-                        >
-                          <span>Full GitHub log</span>
-                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                        </a>
-                      )}
+                        </div>
+                        {cloudRunUrl && (
+                          <a
+                            href={cloudRunUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#075985] hover:underline"
+                          >
+                            <span>Full GitHub log</span>
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {cloudSteps.map((step, idx) => {
+                          const doneOk = step.status === 'completed' && step.conclusion === 'success';
+                          const doneErr =
+                            step.status === 'completed' &&
+                            step.conclusion &&
+                            step.conclusion !== 'success' &&
+                            step.conclusion !== 'skipped';
+                          const running = step.status === 'in_progress';
+                          const dur = formatStepDuration(step);
+                          return (
+                            <div
+                              key={step.name}
+                              className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                                doneOk
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                  : doneErr
+                                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                                    : running
+                                      ? 'bg-[#F0F9FF] border-sky-300 text-[#075985] font-semibold'
+                                      : 'bg-white border-slate-200 text-slate-500'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {doneOk ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                                ) : doneErr ? (
+                                  <XCircle className="w-3.5 h-3.5 text-rose-700 shrink-0" aria-hidden="true" />
+                                ) : running ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#075985] shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <span className="w-3.5 h-3.5 rounded-full border border-slate-300 text-[10px] font-mono flex items-center justify-center shrink-0">
+                                    {idx + 1}
+                                  </span>
+                                )}
+                                <span className="truncate">{step.name}</span>
+                              </div>
+                              {dur ? (
+                                <span className="font-mono text-[11px] opacity-80 shrink-0">{dur}</span>
+                              ) : running ? (
+                                <span className="font-mono text-[11px] text-[#075985] shrink-0">running</span>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
 
@@ -2145,7 +2235,7 @@ export const StJosephCodePage: React.FC = () => {
                     <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-emerald-900 font-mono break-all">
-                          Compiled .bin from GitHub Online Compiler: {latestCloudBin.file.name}
+                          Compiled .bin ready: {latestCloudBin.file.name}
                         </p>
                         <p className="text-[11px] text-emerald-800 font-mono">
                           {Math.max(1, Math.round(latestCloudBin.file.size / 1024))} KB · Offset {latestCloudBin.flashOffset} · 0xE9 Verified · {latestCloudBin.compiledAt}
@@ -2166,6 +2256,13 @@ export const StJosephCodePage: React.FC = () => {
                         >
                           <Flame className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Flash USB OTG</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('flasher')}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-[#075985] hover:bg-[#0c4a6e] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors"
+                        >
+                          <span>Open in .bin Flasher</span>
                         </button>
                         <button
                           type="button"
@@ -2313,6 +2410,18 @@ export const StJosephCodePage: React.FC = () => {
                         <Usb className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>{usbConnected ? 'Disconnect USB' : 'Connect USB Board'}</span>
                       </button>
+
+                      {usbConnected && (
+                        <button
+                          type="button"
+                          onClick={() => void resetUsbBoard()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-[#075985] bg-[#F0F9FF] hover:bg-sky-100 border border-[#075985]/30 rounded-lg whitespace-nowrap"
+                          title="Pulse ESP32 EN reset pin"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reset (EN)</span>
+                        </button>
+                      )}
 
                       <select
                         aria-label="Serial baud rate"
@@ -2715,6 +2824,18 @@ export const StJosephCodePage: React.FC = () => {
               sketchCode={activeSketch.code}
               sketchName={activeSketch.name}
               boardId={activeSketch.board}
+              externalCompiledBins={compiledBins}
+              externalLiveCompile={{
+                state: cloudState,
+                elapsedSec: cloudElapsedSec,
+                steps: cloudSteps,
+                logs: consoleLogs,
+                runUrl: cloudRunUrl,
+                error: uploadError,
+              }}
+              onBinRecordReady={(record) => {
+                void registerCompiledBin(record, false);
+              }}
               onCompiledBinReady={(file, offset, autoFlash) => {
                 void handleCompiledBinReady(file, offset, autoFlash);
               }}

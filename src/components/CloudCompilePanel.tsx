@@ -17,6 +17,7 @@ import type { IdeBoardId } from '../utils/arduinoSketchChecker';
 import {
   CloudCompileConfig,
   CloudCompileStep,
+  CompiledBinRecord,
   downloadCloudCompileBinary,
   getCloudCompileConfig,
   isCloudCompileBoardSupported,
@@ -24,19 +25,20 @@ import {
   startCloudCompile,
 } from '../utils/cloudCompileClient';
 
-interface CompiledBinRecord {
-  id: string;
-  file: File;
-  flashOffset: string;
-  boardLabel: string;
-  compiledAt: string;
-  runUrl: string | null;
-}
-
 interface CloudCompilePanelProps {
   sketchCode: string;
   sketchName: string;
   boardId: IdeBoardId;
+  externalCompiledBins?: CompiledBinRecord[];
+  externalLiveCompile?: {
+    state: 'idle' | 'starting' | 'polling' | 'ready' | 'failed';
+    elapsedSec: number;
+    steps: CloudCompileStep[];
+    logs: string[];
+    runUrl: string | null;
+    error: string;
+  };
+  onBinRecordReady?: (record: CompiledBinRecord) => void;
   onCompiledBinReady: (file: File, flashOffset: string, autoFlash: boolean) => void;
 }
 
@@ -58,10 +60,23 @@ function formatElapsed(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function formatStepDuration(step: CloudCompileStep): string | null {
+  if (!step.startedAt) return null;
+  const startMs = Date.parse(step.startedAt);
+  if (!Number.isFinite(startMs)) return null;
+  const endMs = step.completedAt ? Date.parse(step.completedAt) : Date.now();
+  if (!Number.isFinite(endMs) || endMs < startMs) return null;
+  const secs = Math.max(0, Math.round((endMs - startMs) / 1000));
+  return `${secs}s`;
+}
+
 export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
   sketchCode,
   sketchName,
   boardId,
+  externalCompiledBins,
+  externalLiveCompile,
+  onBinRecordReady,
   onCompiledBinReady,
 }) => {
   const [config, setConfig] = useState<CloudCompileConfig | null>(null);
@@ -143,10 +158,10 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleCopyLogs = async () => {
-    if (liveLogs.length === 0) return;
+  const handleCopyLogs = async (logsToCopy: string[]) => {
+    if (logsToCopy.length === 0) return;
     try {
-      await navigator.clipboard.writeText(liveLogs.join('\n'));
+      await navigator.clipboard.writeText(logsToCopy.join('\n'));
       setCopiedLog(true);
       window.setTimeout(() => setCopiedLog(false), 1600);
     } catch {
@@ -159,7 +174,11 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
     setErrorText('');
     setRunUrl(null);
     setElapsedSec(0);
-    setSteps([]);
+    setSteps([
+      { name: 'Sketch sent to compiler queue', status: 'in_progress', conclusion: null },
+      { name: 'Wait for GitHub Actions runner', status: 'queued', conclusion: null },
+      { name: 'Compile C++ firmware (.merged.bin)', status: 'queued', conclusion: null },
+    ]);
     seenStepStatesRef.current = new Map();
     compilerLogsAppendedRef.current = false;
     startedAtRef.current = Date.now();
@@ -261,9 +280,11 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
                   second: '2-digit',
                 }),
                 runUrl: currentRunUrl,
+                signature: `${boardId}::${sketchCode}`,
               };
 
-              setCompiledBins((prev) => [record, ...prev.slice(0, 5)]);
+              setCompiledBins((prev) => [record, ...prev.slice(0, 7)]);
+              onBinRecordReady?.(record);
               setJobState('ready');
               const kb = Math.max(1, Math.round(downloaded.file.size / 1024));
               setStatusText(
@@ -275,11 +296,11 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
               onCompiledBinReady(downloaded.file, downloaded.flashOffset, false);
               return;
             }
-            if (st.conclusion === 'success' && !st.artifactReady && attempt < 90) {
+            if (st.conclusion === 'success' && !st.artifactReady && attempt < 150) {
               // Artifact finalizing; poll again shortly
               pollTimerRef.current = window.setTimeout(() => {
                 void pollOnce(attempt + 1);
-              }, 3500);
+              }, 2000);
               return;
             }
             clearTimers();
@@ -292,19 +313,19 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
             return;
           }
 
-          if (attempt >= 90) {
+          if (attempt >= 150) {
             clearTimers();
             setJobState('failed');
-            setErrorText('Timed out waiting for the build runner after 7.5 minutes.');
+            setErrorText('Timed out waiting for the build runner after 6 minutes.');
             pushLiveLog('✕ Timed out waiting for GitHub Actions runner.');
             return;
           }
 
           pollTimerRef.current = window.setTimeout(() => {
             void pollOnce(attempt + 1);
-          }, 4500);
+          }, 2000);
         } catch (err) {
-          if (attempt >= 90) {
+          if (attempt >= 150) {
             clearTimers();
             setJobState('failed');
             const msg = err instanceof Error ? err.message : 'Lost connection while polling build.';
@@ -314,13 +335,13 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
           }
           pollTimerRef.current = window.setTimeout(() => {
             void pollOnce(attempt + 1);
-          }, 5500);
+          }, 3000);
         }
       };
 
       pollTimerRef.current = window.setTimeout(() => {
         void pollOnce(1);
-      }, 3500);
+      }, 2000);
     } catch (err) {
       clearTimers();
       setJobState('failed');
@@ -459,7 +480,16 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
             )}
 
             {/* ArduinoDroid-style Live Compilation Output Console (light daylight theme) */}
-            {(isBusy || liveLogs.length > 0 || steps.length > 0) && (
+            {(() => {
+              const mirrorExternal = jobState === 'idle' && externalLiveCompile && externalLiveCompile.state !== 'idle';
+              const shownState = mirrorExternal ? externalLiveCompile.state : jobState;
+              const shownElapsed = mirrorExternal ? externalLiveCompile.elapsedSec : elapsedSec;
+              const shownSteps = mirrorExternal ? externalLiveCompile.steps : steps;
+              const shownLogs = mirrorExternal ? externalLiveCompile.logs : liveLogs;
+              const shownBusy = shownState === 'starting' || shownState === 'polling';
+              if (!shownBusy && shownLogs.length === 0 && shownSteps.length === 0) return null;
+
+              return (
               <div className="rounded-xl border border-slate-300 bg-white overflow-hidden">
                 <div className="bg-[#F1F5F9] border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -469,24 +499,24 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
                     </span>
                     <span
                       className={`text-[11px] font-mono font-semibold ${
-                        jobState === 'ready'
+                        shownState === 'ready'
                           ? 'text-emerald-700'
-                          : jobState === 'failed'
+                          : shownState === 'failed'
                             ? 'text-rose-700'
                             : 'text-[#075985]'
                       }`}
                     >
-                      {jobState === 'ready'
-                        ? `Done (${formatElapsed(elapsedSec)})`
-                        : jobState === 'failed'
-                          ? `Error (${formatElapsed(elapsedSec)})`
-                          : `Compiling ${formatElapsed(elapsedSec)}`}
+                      {shownState === 'ready'
+                        ? `Done (${formatElapsed(shownElapsed)})`
+                        : shownState === 'failed'
+                          ? `Error (${formatElapsed(shownElapsed)})`
+                          : `Compiling ${formatElapsed(shownElapsed)}`}
                     </span>
                   </div>
 
                   <button
                     type="button"
-                    onClick={() => void handleCopyLogs()}
+                    onClick={() => void handleCopyLogs(shownLogs)}
                     className="inline-flex items-center gap-1 rounded-md bg-white hover:bg-slate-50 border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-700"
                   >
                     <Copy className="w-3 h-3" aria-hidden="true" />
@@ -494,35 +524,48 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
                   </button>
                 </div>
 
-                {/* Live GitHub Actions step progress strip */}
-                {steps.length > 0 && (
-                  <div className="bg-[#F8FAFC] border-b border-slate-200 px-3 py-2 flex flex-wrap gap-1.5">
-                    {steps.map((step) => {
+                {/* Live GitHub Actions step progress checklist */}
+                {shownSteps.length > 0 && (
+                  <div className="bg-[#F8FAFC] border-b border-slate-200 px-3 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {shownSteps.map((step, sIdx) => {
                       const doneOk = step.status === 'completed' && step.conclusion === 'success';
+                      const doneSkip = step.status === 'completed' && step.conclusion === 'skipped';
                       const doneErr = step.status === 'completed' && step.conclusion && step.conclusion !== 'success' && step.conclusion !== 'skipped';
                       const running = step.status === 'in_progress';
+                      const dur = formatStepDuration(step);
                       return (
-                        <span
+                        <div
                           key={step.name}
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                          className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[11px] font-medium ${
                             doneOk
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                               : doneErr
-                                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                                ? 'bg-rose-50 border-rose-200 text-rose-900'
                                 : running
-                                  ? 'bg-[#F0F9FF] border-sky-300 text-[#075985]'
-                                  : 'bg-white border-slate-200 text-slate-500'
+                                  ? 'bg-[#F0F9FF] border-sky-300 text-[#075985] font-semibold'
+                                  : doneSkip
+                                    ? 'bg-slate-50 border-slate-200 text-slate-400'
+                                    : 'bg-white border-slate-200 text-slate-600'
                           }`}
                         >
-                          {doneOk ? (
-                            <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          ) : doneErr ? (
-                            <XCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          ) : running ? (
-                            <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
-                          ) : null}
-                          <span>{step.name}</span>
-                        </span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {doneOk ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                            ) : doneErr ? (
+                              <XCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" aria-hidden="true" />
+                            ) : running ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#075985]" aria-hidden="true" />
+                            ) : (
+                              <span className="w-3.5 h-3.5 shrink-0 text-center font-mono text-[10px] text-slate-400">
+                                {sIdx + 1}
+                              </span>
+                            )}
+                            <span className="truncate">{step.name}</span>
+                          </div>
+                          {dur && (
+                            <span className="font-mono text-[10px] opacity-75 shrink-0">{dur}</span>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -532,7 +575,7 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
                   ref={logBoxRef}
                   className="bg-white px-3 py-2.5 font-mono text-[11px] leading-relaxed text-[#1F2328] max-h-60 overflow-y-auto space-y-0.5"
                 >
-                  {liveLogs.map((line, i) => {
+                  {shownLogs.map((line, i) => {
                     const isErr = /\berror:|fatal error:|✕/i.test(line);
                     const isOk = /✓|Done compiling|Sketch uses/i.test(line);
                     const isDivider = line.startsWith('---');
@@ -555,12 +598,16 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
                   })}
                 </div>
               </div>
-            )}
+              );
+            })()}
           </div>
         )}
       </div>
 
       {/* Dedicated Section: Compiled .bin from GitHub Online Compiler */}
+      {(() => {
+        const shownBins = externalCompiledBins ?? compiledBins;
+        return (
       <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -574,21 +621,21 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
               </p>
             </div>
           </div>
-          {compiledBins.length > 0 && (
+          {shownBins.length > 0 && (
             <span className="text-[11px] font-mono font-semibold text-emerald-700">
-              {compiledBins.length} ready
+              {shownBins.length} ready
             </span>
           )}
         </div>
 
-        {compiledBins.length === 0 ? (
+        {shownBins.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-300 bg-[#F8FAFC] px-3.5 py-4 text-xs text-slate-600 text-center">
             No compiled <code className="rounded bg-white px-1 border border-slate-200">.bin</code> yet in this session. Tap{' '}
-            <strong>Compile</strong> above—once done, your verified binary will appear here.
+            <strong>Compile</strong> above or in the Code Editor—once done, your verified binary will appear right here.
           </div>
         ) : (
           <div className="space-y-2.5">
-            {compiledBins.map((rec, idx) => {
+            {shownBins.map((rec, idx) => {
               const kb = Math.max(1, Math.round(rec.file.size / 1024));
               return (
                 <div
@@ -630,7 +677,7 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-[#075985] transition-colors"
                     >
                       <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Load</span>
+                      <span>Load into Flasher</span>
                     </button>
                     <button
                       type="button"
@@ -647,6 +694,8 @@ export const CloudCompilePanel: React.FC<CloudCompilePanelProps> = ({
           </div>
         )}
       </div>
+        );
+      })()}
     </div>
   );
 };

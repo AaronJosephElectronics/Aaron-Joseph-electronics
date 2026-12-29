@@ -18,6 +18,18 @@ export interface CloudCompileStep {
   name: string;
   status: string;
   conclusion: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export interface CompiledBinRecord {
+  id: string;
+  file: File;
+  flashOffset: string;
+  boardLabel: string;
+  compiledAt: string;
+  runUrl: string | null;
+  signature: string;
 }
 
 export interface CloudCompileStatusResult {

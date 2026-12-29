@@ -22,6 +22,12 @@ export interface SerialLogEntry {
 interface SerialPortLike {
   open: (options: { baudRate: number }) => Promise<void>;
   close: () => Promise<void>;
+  setSignals?: (signals: {
+    dataTerminalReady?: boolean;
+    requestToSend?: boolean;
+  }) => Promise<void>;
+  getInfo?: () => { usbVendorId?: number; usbProductId?: number };
+  driver?: string;
   readable: ReadableStream<Uint8Array> | null;
   writable: WritableStream<Uint8Array> | null;
 }
@@ -64,6 +70,7 @@ export interface SerialHubContextValue {
   usbStatus: string;
   connectUsb: (options?: { filterMode?: 'all' | 'serial-chips' }) => Promise<void>;
   disconnectUsb: () => Promise<void>;
+  resetUsbBoard: () => Promise<void>;
 
   // BLE
   bleSupported: boolean;
@@ -153,10 +160,11 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const usbPortRef = useRef<SerialPortLike | null>(null);
   const usbReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+  const usbNativeCdcRef = useRef(false);
   const bleDeviceRef = useRef<BluetoothDeviceLike | null>(null);
   const bleRxRef = useRef<BluetoothCharacteristicLike | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const decoderRef = useRef(new TextDecoder());
+  const decoderRef = useRef(new TextDecoder('utf-8', { fatal: false }));
   const encoderRef = useRef(new TextEncoder());
   const usbLineBufRef = useRef('');
   const bleLineBufRef = useRef('');
@@ -202,9 +210,35 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } catch {
       // ignore close errors
     } finally {
+      if (usbLineBufRef.current.trim()) {
+        pushLog('rx', 'usb', usbLineBufRef.current.trim());
+      }
+      usbLineBufRef.current = '';
+      usbNativeCdcRef.current = false;
       setUsbConnected(false);
       setUsbStatus('Disconnected');
       pushLog('sys', 'usb', 'USB serial disconnected');
+    }
+  }, [pushLog]);
+
+  const resetUsbBoard = useCallback(async () => {
+    const port = usbPortRef.current;
+    if (!port || !port.setSignals) {
+      pushLog('sys', 'usb', 'Board reset signal unavailable on this USB port (press EN/RST button on the board).');
+      return;
+    }
+    const nativeCdc = usbNativeCdcRef.current;
+    try {
+      pushLog('sys', 'usb', 'Pulsing ESP32 EN reset pin...');
+      await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+      await new Promise((r) => setTimeout(r, 30));
+      await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+      await new Promise((r) => setTimeout(r, 160));
+      await port.setSignals({ dataTerminalReady: nativeCdc, requestToSend: false });
+      pushLog('sys', 'usb', 'Board reset sent.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Reset signal failed';
+      pushLog('sys', 'usb', `Reset error: ${msg}`);
     }
   }, [pushLog]);
 
@@ -232,6 +266,7 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         let port: SerialPortLike;
         let label: string;
+        let isNativeCdc = false;
 
         if (useWebUsb) {
           pushLog(
@@ -242,6 +277,7 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const otgPort = await requestWebUsbSerialPort(filterMode);
           await otgPort.open({ baudRate: usbBaud });
           port = otgPort;
+          isNativeCdc = otgPort.driver === 'cdc';
           label = `OTG WebUSB (${otgPort.deviceName})`;
         } else {
           pushLog('sys', 'usb', 'Opening Web Serial picker...');
@@ -250,10 +286,19 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ).serial;
           port = await serialApi.requestPort();
           await port.open({ baudRate: usbBaud });
+          const vid = port.getInfo?.()?.usbVendorId;
+          isNativeCdc = vid === 0x303a;
+          if (port.setSignals) {
+            await port
+              .setSignals({ dataTerminalReady: isNativeCdc, requestToSend: false })
+              .catch(() => undefined);
+          }
           label = 'USB serial';
         }
 
+        usbLineBufRef.current = '';
         usbPortRef.current = port;
+        usbNativeCdcRef.current = isNativeCdc;
         setUsbConnected(true);
         setActiveTransport('usb');
         setUsbStatus(`Connected via ${label} at ${usbBaud} baud`);
@@ -269,7 +314,7 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 if (done) break;
                 if (value) {
                   usbLineBufRef.current += decoderRef.current.decode(value, { stream: true });
-                  const parts = usbLineBufRef.current.split('\n');
+                  const parts = usbLineBufRef.current.split(/\r?\n/);
                   usbLineBufRef.current = parts.pop() || '';
                   for (const line of parts) {
                     if (line.trim()) pushLog('rx', 'usb', line.trim());
@@ -282,6 +327,10 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 pushLog('sys', 'usb', `USB read stopped: ${readMsg}`);
               }
             } finally {
+              if (usbLineBufRef.current.trim()) {
+                pushLog('rx', 'usb', usbLineBufRef.current.trim());
+                usbLineBufRef.current = '';
+              }
               setUsbConnected(false);
               setUsbStatus('Disconnected');
               usbReaderRef.current = null;
@@ -565,6 +614,7 @@ export const SerialHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         usbStatus,
         connectUsb,
         disconnectUsb,
+        resetUsbBoard,
         bleSupported,
         bleConnected,
         bleDeviceName,

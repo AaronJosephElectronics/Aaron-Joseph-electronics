@@ -689,6 +689,8 @@ async function startServer() {
     name: string;
     status: string;
     conclusion: string | null;
+    startedAt?: string | null;
+    completedAt?: string | null;
   }
 
   interface CloudCompileJobRecord {
@@ -1165,7 +1167,7 @@ async function startServer() {
       .filter((l) => l.length > 0)
       .map((l) => (l.length > 220 ? `${l.slice(0, 217)}...` : l));
 
-    const maxLines = 90;
+    const maxLines = 140;
     const sliced = cleaned.length > maxLines ? cleaned.slice(cleaned.length - maxLines) : cleaned;
     return sliced;
   }
@@ -1190,7 +1192,13 @@ async function startServer() {
       const jobsJson = (await jobsRes.json()) as {
         jobs?: Array<{
           id: number;
-          steps?: Array<{ name?: string; status?: string; conclusion?: string | null }>;
+          steps?: Array<{
+            name?: string;
+            status?: string;
+            conclusion?: string | null;
+            started_at?: string | null;
+            completed_at?: string | null;
+          }>;
         }>;
       };
       const primaryJob = jobsJson.jobs?.[0];
@@ -1204,6 +1212,8 @@ async function startServer() {
           name: cleanTextParam(s.name || 'Step', 80),
           status: cleanTextParam(s.status || 'queued', 24),
           conclusion: s.conclusion ? cleanTextParam(s.conclusion, 24) : null,
+          startedAt: typeof s.started_at === 'string' ? s.started_at : null,
+          completedAt: typeof s.completed_at === 'string' ? s.completed_at : null,
         }));
 
       let compilerLogs: string[] = [];
@@ -1295,7 +1305,10 @@ async function startServer() {
           htmlUrl: null,
           artifactReady: false,
           flashOffset: job?.flashOffset || '0x0',
-          steps: [],
+          steps: [
+            { name: 'Sketch sent to GitHub Actions queue', status: 'completed', conclusion: 'success' },
+            { name: 'Waiting for free Ubuntu compile runner', status: 'in_progress', conclusion: null },
+          ],
           compilerLogs: [],
           message: 'Waiting for free GitHub Actions runner to pick up the sketch...',
         });

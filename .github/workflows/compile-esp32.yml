@@ -107,21 +107,60 @@ jobs:
           mkdir -p "$OUT_DIR"
           arduino-cli compile --fqbn "$FQBN" --output-dir "$OUT_DIR" "$SKETCH_DIR"
 
+          echo "Files generated in OUT_DIR:"
+          ls -lh "$OUT_DIR"
+
           MERGED_BIN="$(find "$OUT_DIR" -maxdepth 1 -name '*.merged.bin' | head -n 1 || true)"
-          APP_BIN="$(find "$OUT_DIR" -maxdepth 1 -name '*.ino.bin' ! -name '*.merged.bin' | head -n 1 || true)"
+          APP_BIN="$(find "$OUT_DIR" -maxdepth 1 -name '*.ino.bin' ! -name '*.merged.bin' ! -name '*.bootloader.bin' ! -name '*.partitions.bin' | head -n 1 || true)"
+          BOOTLOADER_BIN="$(find "$OUT_DIR" -maxdepth 1 -name '*.bootloader.bin' | head -n 1 || true)"
+          PARTITIONS_BIN="$(find "$OUT_DIR" -maxdepth 1 -name '*.partitions.bin' | head -n 1 || true)"
+          BOOT_APP0_BIN="$(find "$HOME/.arduino15/packages/esp32" -name 'boot_app0.bin' | head -n 1 || true)"
+          ESPTOOL_BIN="$(find "$HOME/.arduino15/packages/esp32/tools/esptool_py" -type f \( -name 'esptool' -o -name 'esptool.py' \) | head -n 1 || true)"
 
           mkdir -p "$RUNNER_TEMP/artifact"
           if [ -n "$MERGED_BIN" ]; then
             cp "$MERGED_BIN" "$RUNNER_TEMP/artifact/${SAFE_NAME}.merged.bin"
+            echo "Using compiler merged binary at offset 0x0."
+            echo "FLASH_OFFSET=0x0" >> "$GITHUB_ENV"
+          elif [ -n "$APP_BIN" ] && [ -n "$BOOTLOADER_BIN" ] && [ -n "$PARTITIONS_BIN" ] && [ -n "$ESPTOOL_BIN" ]; then
+            case "$FQBN" in
+              esp32:esp32:esp32s3)
+                CHIP_NAME="esp32s3"
+                BOOT_OFFSET="0x0"
+                ;;
+              esp32:esp32:esp32c3)
+                CHIP_NAME="esp32c3"
+                BOOT_OFFSET="0x0"
+                ;;
+              *)
+                CHIP_NAME="esp32"
+                BOOT_OFFSET="0x1000"
+                ;;
+            esac
+
+            MERGE_ARGS=("$BOOT_OFFSET" "$BOOTLOADER_BIN" "0x8000" "$PARTITIONS_BIN")
+            if [ -n "$BOOT_APP0_BIN" ]; then
+              MERGE_ARGS+=("0xe000" "$BOOT_APP0_BIN")
+            fi
+            MERGE_ARGS+=("0x10000" "$APP_BIN")
+
+            if "$ESPTOOL_BIN" --chip "$CHIP_NAME" merge-bin --help >/dev/null 2>&1; then
+              "$ESPTOOL_BIN" --chip "$CHIP_NAME" merge-bin -o "$RUNNER_TEMP/artifact/${SAFE_NAME}.merged.bin" "${MERGE_ARGS[@]}"
+            else
+              "$ESPTOOL_BIN" --chip "$CHIP_NAME" merge_bin -o "$RUNNER_TEMP/artifact/${SAFE_NAME}.merged.bin" "${MERGE_ARGS[@]}"
+            fi
+            echo "Created full merged binary for $CHIP_NAME at offset 0x0."
             echo "FLASH_OFFSET=0x0" >> "$GITHUB_ENV"
           elif [ -n "$APP_BIN" ]; then
             cp "$APP_BIN" "$RUNNER_TEMP/artifact/${SAFE_NAME}.bin"
+            echo "WARNING: Could not build merged binary; falling back to app-only binary at 0x10000."
             echo "FLASH_OFFSET=0x10000" >> "$GITHUB_ENV"
           else
             echo "Compile finished but no .bin output was found."
-            ls -la "$OUT_DIR"
             exit 1
           fi
+
+          ls -lh "$RUNNER_TEMP/artifact"
 
       - name: Upload compiled .bin artifact
         uses: actions/upload-artifact@v4
