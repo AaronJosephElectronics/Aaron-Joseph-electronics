@@ -38,25 +38,23 @@ export const DEFAULT_ST7735_PINS: St7735PinConfig = {
 export const ARDUINO_PRESETS: ArduinoPreset[] = [
   {
     id: 'blink-serial',
-    title: 'NodeMCU-32S Blink & Serial',
-    subtitle: 'GPIO 2 LED + live USB serial print',
+    title: 'ESP32 Blink & Serial (LED ON / OFF)',
+    subtitle: 'GPIO 2 LED + live USB Serial LED ON / LED OFF monitor',
     code: `#define LED_PIN 2
-
-int counter = 0;
 
 void setup() {
   pinMode(LED_PIN, OUTPUT);
   Serial.begin(115200);
-  Serial.println("NodeMCU-32S Ready!");
+  delay(200);
+  Serial.println("ESP32 Blink Ready!");
 }
 
 void loop() {
-  counter++;
   digitalWrite(LED_PIN, HIGH);
-  Serial.print("Pulse #");
-  Serial.println(counter);
+  Serial.println("LED ON");
   delay(500);
   digitalWrite(LED_PIN, LOW);
+  Serial.println("LED OFF");
   delay(500);
 }`,
   },
@@ -105,34 +103,394 @@ void loop() {
   },
   {
     id: 'st7735-tft',
-    title: '1.8" ST7735 SPI TFT Display',
-    subtitle: 'Converted inline SPI TFT + 5x7 font driver',
-    code: `#include <TFT_eSPI.h>
+    title: '1.8" ST7735 SPI TFT Test',
+    subtitle: 'Zero-library raw SPI driver (CS=4, DC=16, RST=17, SCK=18, MOSI=23)',
+    code: `#include <SPI.h>
 
-TFT_eSPI tft = TFT_eSPI();
-int voltageMv = 12450;
+// St. Joseph ESP 1.8" ST7735 TFT wiring (160x128 Landscape)
+#define TFT_CS   4
+#define TFT_DC   16
+#define TFT_RST  17
+#define TFT_SCK  18
+#define TFT_MOSI 23
+
+const int TFT_W = 160;
+const int TFT_H = 128;
+
+#define C_BLACK  0x0000
+#define C_WHITE  0xFFFF
+#define C_NAVY   0x000F
+#define C_RED    0xF800
+#define C_GREEN  0x07E0
+#define C_BLUE   0x001F
+#define C_YELLOW 0xFFE0
+#define C_CYAN   0x07FF
+
+#define GL(a,b,c,d,e) ((uint16_t)(((a)<<12)|((b)<<9)|((c)<<6)|((d)<<3)|(e)))
+static const uint16_t FONT3X5[59] = {
+  GL(0,0,0,0,0), GL(2,2,2,0,2), GL(5,5,0,0,0), GL(5,7,5,7,5), GL(3,6,2,3,6), GL(5,1,2,4,5), GL(2,5,2,5,3), GL(2,2,0,0,0),
+  GL(1,2,2,2,1), GL(4,2,2,2,4), GL(5,2,7,2,5), GL(0,2,7,2,0), GL(0,0,0,2,4), GL(0,0,7,0,0), GL(0,0,0,0,2), GL(1,1,2,4,4),
+  GL(7,5,5,5,7), GL(2,6,2,2,7), GL(7,1,7,4,7), GL(7,1,7,1,7), GL(5,5,7,1,1), GL(7,4,7,1,7), GL(7,4,7,5,7), GL(7,1,1,1,1), GL(7,5,7,5,7), GL(7,5,7,1,7),
+  GL(0,2,0,2,0), GL(0,2,0,2,4), GL(1,2,4,2,1), GL(0,7,0,7,0), GL(4,2,1,2,4), GL(7,1,3,0,2), GL(2,5,7,4,3),
+  GL(2,5,7,5,5), GL(6,5,6,5,6), GL(3,4,4,4,3), GL(6,5,5,5,6), GL(7,4,6,4,7), GL(7,4,6,4,4), GL(3,4,5,5,3), GL(5,5,7,5,5), GL(7,2,2,2,7), GL(1,1,1,5,2), GL(5,5,6,5,5), GL(4,4,4,4,7), GL(5,7,7,5,5),
+  GL(6,5,5,5,5), GL(2,5,5,5,2), GL(6,5,6,4,4), GL(2,5,5,7,3), GL(6,5,6,5,5), GL(3,4,2,1,6), GL(7,2,2,2,2), GL(5,5,5,5,7), GL(5,5,5,5,2), GL(5,5,7,7,5), GL(5,5,2,5,5), GL(5,5,2,2,2), GL(7,1,2,4,7)
+};
+
+void tftCmd(uint8_t cmd, const uint8_t* data, int len) {
+  digitalWrite(TFT_DC, LOW);
+  digitalWrite(TFT_CS, LOW);
+  SPI.transfer(cmd);
+  if (len > 0) {
+    digitalWrite(TFT_DC, HIGH);
+    SPI.writeBytes((uint8_t*)data, len);
+  }
+  digitalWrite(TFT_CS, HIGH);
+}
+
+void tftInit() {
+  pinMode(TFT_CS, OUTPUT);
+  pinMode(TFT_DC, OUTPUT);
+  pinMode(TFT_RST, OUTPUT);
+  digitalWrite(TFT_CS, HIGH);
+  digitalWrite(TFT_RST, HIGH);
+  delay(20);
+  digitalWrite(TFT_RST, LOW);
+  delay(30);
+  digitalWrite(TFT_RST, HIGH);
+  delay(150);
+  SPI.begin(TFT_SCK, -1, TFT_MOSI, TFT_CS);
+  SPI.beginTransaction(SPISettings(12000000, MSBFIRST, SPI_MODE0));
+  tftCmd(0x01, nullptr, 0);
+  delay(150);
+  tftCmd(0x11, nullptr, 0);
+  delay(150);
+  const uint8_t madctl = 0xA0; // Landscape 160x128
+  const uint8_t colmod = 0x05; // 16-bit RGB565
+  tftCmd(0x20, nullptr, 0);    // Normal color polarity (change to 0x21 if inverted)
+  tftCmd(0x36, &madctl, 1);
+  tftCmd(0x3A, &colmod, 1);
+  tftCmd(0x13, nullptr, 0);
+  delay(10);
+  tftCmd(0x29, nullptr, 0);
+  delay(100);
+}
+
+void tftRect(int x, int y, int w, int h, uint16_t color) {
+  if (x < 0) { w += x; x = 0; }
+  if (y < 0) { h += y; y = 0; }
+  if (x + w > TFT_W) w = TFT_W - x;
+  if (y + h > TFT_H) h = TFT_H - y;
+  if (w <= 0 || h <= 0) return;
+  uint8_t xs[4] = {0, (uint8_t)x, 0, (uint8_t)(x + w - 1)};
+  uint8_t ys[4] = {0, (uint8_t)y, 0, (uint8_t)(y + h - 1)};
+  tftCmd(0x2A, xs, 4);
+  tftCmd(0x2B, ys, 4);
+  tftCmd(0x2C, nullptr, 0);
+  uint8_t rowBuf[320];
+  uint8_t hi = color >> 8;
+  uint8_t lo = color & 0xFF;
+  for (int i = 0; i < w; i++) {
+    rowBuf[i * 2] = hi;
+    rowBuf[i * 2 + 1] = lo;
+  }
+  digitalWrite(TFT_DC, HIGH);
+  digitalWrite(TFT_CS, LOW);
+  for (int r = 0; r < h; r++) {
+    SPI.writeBytes(rowBuf, w * 2);
+  }
+  digitalWrite(TFT_CS, HIGH);
+}
+
+void tftText(int x, int y, const char* s, uint16_t fg, uint16_t bg, int sc) {
+  for (; *s; s++, x += 4 * sc) {
+    int ch = *s;
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    if (ch < 32 || ch > 90) ch = '?';
+    uint16_t g = FONT3X5[ch - 32];
+    tftRect(x, y, 4 * sc, 5 * sc, bg);
+    for (int r = 0; r < 5; r++) {
+      int bits = (g >> (12 - 3 * r)) & 7;
+      for (int c = 0; c < 3; c++) {
+        if (bits & (4 >> c)) tftRect(x + c * sc, y + r * sc, sc, sc, fg);
+      }
+    }
+  }
+}
+
+int frameNum = 0;
 
 void setup() {
   Serial.begin(115200);
-  tft.init();
-  tft.setRotation(1);
-  tft.fillScreen(TFT_BLACK);
-  tft.fillRect(0, 0, 160, 22, TFT_NAVY);
-  tft.setTextColor(TFT_WHITE, TFT_NAVY);
-  tft.setCursor(8, 7);
-  tft.println("ST. JOSEPH ESP");
-  Serial.println("ST7735 TFT Initialized");
+  delay(200);
+  tftInit();
+  tftRect(0, 0, TFT_W, TFT_H, C_BLACK);
+  tftRect(0, 0, TFT_W, 20, C_NAVY);
+  tftText(8, 5, "ST. JOSEPH TFT TEST", C_WHITE, C_NAVY, 2);
+  const uint16_t bars[6] = {C_RED, C_GREEN, C_BLUE, C_YELLOW, C_CYAN, C_WHITE};
+  for (int i = 0; i < 6; i++) {
+    tftRect(8 + i * 24, 28, 22, 30, bars[i]);
+  }
+  tftText(8, 66, "CS:4 DC:16 RST:17", C_CYAN, C_BLACK, 1);
+  tftText(8, 76, "SCK:18 MOSI:23 3V3", C_WHITE, C_BLACK, 1);
+  Serial.println("TFT TEST READY (160x128 ST7735)");
 }
 
 void loop() {
-  tft.fillRect(8, 36, 144, 34, TFT_DARKGREY);
-  tft.setTextColor(TFT_CYAN, TFT_DARKGREY);
-  tft.setCursor(14, 46);
-  tft.print("OUT: ");
-  tft.print(voltageMv);
-  tft.println(" mV");
-  Serial.println("TFT Frame Updated");
-  delay(1000);
+  frameNum++;
+  char msg[24];
+  snprintf(msg, sizeof(msg), "FRAME: %d   ", frameNum);
+  tftText(8, 92, msg, C_YELLOW, C_BLACK, 2);
+  int barW = ((frameNum % 10) + 1) * 14;
+  tftRect(8, 112, 144, 10, 0x2104);
+  tftRect(8, 112, barW, 10, C_GREEN);
+  Serial.print("TFT HEARTBEAT #");
+  Serial.println(frameNum);
+  delay(500);
+}`,
+  },
+  {
+    id: 'tft-joystick-keypad',
+    title: 'Joystick & 4x4 Keypad Test in TFT',
+    subtitle: 'Live KY-023 thumbstick + 4x4 keypad grid on 1.8" ST7735 TFT',
+    code: `#include <SPI.h>
+
+// ST7735 TFT (CS=4, DC=16, RST=17, SCK=18, MOSI=23)
+#define TFT_CS   4
+#define TFT_DC   16
+#define TFT_RST  17
+#define TFT_SCK  18
+#define TFT_MOSI 23
+
+// KY-023 Joystick (wire module +5V to 3V3!)
+const int JOY_X = 34;
+const int JOY_Y = 35;
+const int JOY_SW = 27;
+
+// 4x4 Keypad matrix
+const int ROW_PINS[4] = {32, 33, 21, 22};
+const int COL_PINS[4] = {13, 14, 25, 26};
+const char KEY_MAP[4][4] = {
+  {'1', '2', '3', 'A'},
+  {'4', '5', '6', 'B'},
+  {'7', '8', '9', 'C'},
+  {'*', '0', '#', 'D'}
+};
+
+const int TFT_W = 160;
+const int TFT_H = 128;
+
+#define C_BLACK  0x0000
+#define C_WHITE  0xFFFF
+#define C_NAVY   0x000F
+#define C_GRAY   0x4208
+#define C_RED    0xF800
+#define C_GREEN  0x07E0
+#define C_CYAN   0x07FF
+#define C_YELLOW 0xFFE0
+
+#define GL(a,b,c,d,e) ((uint16_t)(((a)<<12)|((b)<<9)|((c)<<6)|((d)<<3)|(e)))
+static const uint16_t FONT3X5[59] = {
+  GL(0,0,0,0,0), GL(2,2,2,0,2), GL(5,5,0,0,0), GL(5,7,5,7,5), GL(3,6,2,3,6), GL(5,1,2,4,5), GL(2,5,2,5,3), GL(2,2,0,0,0),
+  GL(1,2,2,2,1), GL(4,2,2,2,4), GL(5,2,7,2,5), GL(0,2,7,2,0), GL(0,0,0,2,4), GL(0,0,7,0,0), GL(0,0,0,0,2), GL(1,1,2,4,4),
+  GL(7,5,5,5,7), GL(2,6,2,2,7), GL(7,1,7,4,7), GL(7,1,7,1,7), GL(5,5,7,1,1), GL(7,4,7,1,7), GL(7,4,7,5,7), GL(7,1,1,1,1), GL(7,5,7,5,7), GL(7,5,7,1,7),
+  GL(0,2,0,2,0), GL(0,2,0,2,4), GL(1,2,4,2,1), GL(0,7,0,7,0), GL(4,2,1,2,4), GL(7,1,3,0,2), GL(2,5,7,4,3),
+  GL(2,5,7,5,5), GL(6,5,6,5,6), GL(3,4,4,4,3), GL(6,5,5,5,6), GL(7,4,6,4,7), GL(7,4,6,4,4), GL(3,4,5,5,3), GL(5,5,7,5,5), GL(7,2,2,2,7), GL(1,1,1,5,2), GL(5,5,6,5,5), GL(4,4,4,4,7), GL(5,7,7,5,5),
+  GL(6,5,5,5,5), GL(2,5,5,5,2), GL(6,5,6,4,4), GL(2,5,5,7,3), GL(6,5,6,5,5), GL(3,4,2,1,6), GL(7,2,2,2,2), GL(5,5,5,5,7), GL(5,5,5,5,2), GL(5,5,7,7,5), GL(5,5,2,5,5), GL(5,5,2,2,2), GL(7,1,2,4,7)
+};
+
+void tftCmd(uint8_t cmd, const uint8_t* data, int len) {
+  digitalWrite(TFT_DC, LOW);
+  digitalWrite(TFT_CS, LOW);
+  SPI.transfer(cmd);
+  if (len > 0) {
+    digitalWrite(TFT_DC, HIGH);
+    SPI.writeBytes((uint8_t*)data, len);
+  }
+  digitalWrite(TFT_CS, HIGH);
+}
+
+void tftInit() {
+  pinMode(TFT_CS, OUTPUT);
+  pinMode(TFT_DC, OUTPUT);
+  pinMode(TFT_RST, OUTPUT);
+  digitalWrite(TFT_CS, HIGH);
+  digitalWrite(TFT_RST, HIGH);
+  delay(20);
+  digitalWrite(TFT_RST, LOW);
+  delay(30);
+  digitalWrite(TFT_RST, HIGH);
+  delay(150);
+  SPI.begin(TFT_SCK, -1, TFT_MOSI, TFT_CS);
+  SPI.beginTransaction(SPISettings(12000000, MSBFIRST, SPI_MODE0));
+  tftCmd(0x01, nullptr, 0);
+  delay(150);
+  tftCmd(0x11, nullptr, 0);
+  delay(150);
+  const uint8_t madctl = 0xA0;
+  const uint8_t colmod = 0x05;
+  tftCmd(0x20, nullptr, 0);
+  tftCmd(0x36, &madctl, 1);
+  tftCmd(0x3A, &colmod, 1);
+  tftCmd(0x13, nullptr, 0);
+  delay(10);
+  tftCmd(0x29, nullptr, 0);
+  delay(100);
+}
+
+void tftRect(int x, int y, int w, int h, uint16_t color) {
+  if (x < 0) { w += x; x = 0; }
+  if (y < 0) { h += y; y = 0; }
+  if (x + w > TFT_W) w = TFT_W - x;
+  if (y + h > TFT_H) h = TFT_H - y;
+  if (w <= 0 || h <= 0) return;
+  uint8_t xs[4] = {0, (uint8_t)x, 0, (uint8_t)(x + w - 1)};
+  uint8_t ys[4] = {0, (uint8_t)y, 0, (uint8_t)(y + h - 1)};
+  tftCmd(0x2A, xs, 4);
+  tftCmd(0x2B, ys, 4);
+  tftCmd(0x2C, nullptr, 0);
+  uint8_t rowBuf[320];
+  uint8_t hi = color >> 8;
+  uint8_t lo = color & 0xFF;
+  for (int i = 0; i < w; i++) {
+    rowBuf[i * 2] = hi;
+    rowBuf[i * 2 + 1] = lo;
+  }
+  digitalWrite(TFT_DC, HIGH);
+  digitalWrite(TFT_CS, LOW);
+  for (int r = 0; r < h; r++) {
+    SPI.writeBytes(rowBuf, w * 2);
+  }
+  digitalWrite(TFT_CS, HIGH);
+}
+
+void tftText(int x, int y, const char* s, uint16_t fg, uint16_t bg, int sc) {
+  for (; *s; s++, x += 4 * sc) {
+    int ch = *s;
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    if (ch < 32 || ch > 90) ch = '?';
+    uint16_t g = FONT3X5[ch - 32];
+    tftRect(x, y, 4 * sc, 5 * sc, bg);
+    for (int r = 0; r < 5; r++) {
+      int bits = (g >> (12 - 3 * r)) & 7;
+      for (int c = 0; c < 3; c++) {
+        if (bits & (4 >> c)) tftRect(x + c * sc, y + r * sc, sc, sc, fg);
+      }
+    }
+  }
+}
+
+char scanKeypad() {
+  char found = 0;
+  int count = 0;
+  for (int r = 0; r < 4; r++) {
+    pinMode(ROW_PINS[r], OUTPUT);
+    digitalWrite(ROW_PINS[r], LOW);
+    delayMicroseconds(25);
+    for (int c = 0; c < 4; c++) {
+      if (digitalRead(COL_PINS[c]) == LOW) {
+        found = KEY_MAP[r][c];
+        count++;
+      }
+    }
+    pinMode(ROW_PINS[r], INPUT);
+  }
+  return count == 1 ? found : 0;
+}
+
+void drawKeyGrid(char activeKey) {
+  for (int r = 0; r < 4; r++) {
+    for (int c = 0; c < 4; c++) {
+      char k = KEY_MAP[r][c];
+      bool hit = (k == activeKey);
+      int bx = 86 + c * 17;
+      int by = 32 + r * 16;
+      uint16_t bg = hit ? C_YELLOW : 0x18E3;
+      uint16_t fg = hit ? C_BLACK : C_WHITE;
+      tftRect(bx, by, 15, 14, bg);
+      char s[2] = {k, 0};
+      tftText(bx + 5, by + 4, s, fg, bg, 1);
+    }
+  }
+}
+
+int oldDotX = 41, oldDotY = 66;
+bool oldSw = false;
+char lastKey = 0;
+unsigned long lastSerialMs = 0;
+
+void setup() {
+  Serial.begin(115200);
+  delay(200);
+  pinMode(JOY_X, INPUT);
+  pinMode(JOY_Y, INPUT);
+  pinMode(JOY_SW, INPUT_PULLUP);
+  analogReadResolution(12);
+  for (int i = 0; i < 4; i++) {
+    pinMode(ROW_PINS[i], INPUT);
+    pinMode(COL_PINS[i], INPUT_PULLUP);
+  }
+
+  tftInit();
+  tftRect(0, 0, TFT_W, TFT_H, C_BLACK);
+  tftRect(0, 0, TFT_W, 18, C_NAVY);
+  tftText(6, 5, "JOYSTICK + KEYPAD TEST", C_WHITE, C_NAVY, 1);
+
+  tftText(12, 22, "JOYSTICK", C_CYAN, C_BLACK, 1);
+  tftRect(6, 32, 70, 68, 0x1082);
+  tftRect(41, 34, 1, 64, C_GRAY);
+  tftRect(8, 66, 66, 1, C_GRAY);
+
+  tftText(88, 22, "KEYPAD 4X4", C_YELLOW, C_BLACK, 1);
+  drawKeyGrid(0);
+  tftText(86, 100, "KEY: - ", C_GREEN, C_BLACK, 1);
+  Serial.println("JOYSTICK & KEYPAD TFT TEST READY");
+}
+
+void loop() {
+  int rawX = analogRead(JOY_X);
+  int rawY = analogRead(JOY_Y);
+  bool sw = (digitalRead(JOY_SW) == LOW);
+  char key = scanKeypad();
+
+  int dotX = 10 + (4095 - rawX) * 60 / 4095;
+  int dotY = 36 + rawY * 58 / 4095;
+
+  if (dotX != oldDotX || dotY != oldDotY || sw != oldSw) {
+    tftRect(oldDotX - 3, oldDotY - 3, 7, 7, 0x1082);
+    tftRect(41, 34, 1, 64, C_GRAY);
+    tftRect(8, 66, 66, 1, C_GRAY);
+    tftRect(dotX - 3, dotY - 3, 7, 7, sw ? C_RED : C_CYAN);
+    oldDotX = dotX;
+    oldDotY = dotY;
+    oldSw = sw;
+  }
+
+  if (key != lastKey) {
+    drawKeyGrid(key);
+    char kb[12];
+    snprintf(kb, sizeof(kb), "KEY: %c ", key ? key : '-');
+    tftText(86, 100, kb, key ? C_YELLOW : C_GREEN, C_BLACK, 1);
+    if (key) {
+      Serial.print("KEY PRESSED: ");
+      Serial.println(key);
+    }
+    lastKey = key;
+  }
+
+  unsigned long now = millis();
+  if (now - lastSerialMs >= 180) {
+    lastSerialMs = now;
+    char info[28];
+    snprintf(info, sizeof(info), "X:%4d Y:%4d SW:%s", rawX, rawY, sw ? "DN" : "UP");
+    tftText(6, 114, info, C_WHITE, C_BLACK, 1);
+    Serial.print("JOY X=");
+    Serial.print(rawX);
+    Serial.print(" Y=");
+    Serial.print(rawY);
+    Serial.print(" SW=");
+    Serial.println(sw ? "DOWN" : "UP");
+  }
+  delay(25);
 }`,
   },
   {

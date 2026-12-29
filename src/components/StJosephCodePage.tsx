@@ -97,16 +97,21 @@ const MAX_JSON_BACKUP_BYTES = 2 * 1024 * 1024; // 2 MB backup limit
 const MAX_BIN_BYTES = 16 * 1024 * 1024; // 16 MB firmware cap
 const VALID_BOARD_IDS = new Set<IdeBoardId>(['esp32', 'esp32s3', 'esp32c3', 'uno', 'pico']);
 
+const getPresetCode = (id: string, fallback = ''): string =>
+  ARDUINO_PRESETS.find((p) => p.id === id)?.code ?? fallback;
+
 const SAFE_SNIPPETS: Array<{ id: string; label: string; code: string }> = [
   {
     id: 'blink',
-    label: 'Safe LED Blink (GPIO 2)',
-    code: `// Safe built-in LED blink (use 220-330 ohm resistor on external LEDs)
+    label: 'Safe LED Blink (GPIO 2 · LED ON / OFF)',
+    code: `// Safe built-in LED blink (prints LED ON / LED OFF to Serial Monitor)
 const int LED_PIN = 2;
 
 void setup() {
   pinMode(LED_PIN, OUTPUT);
   Serial.begin(115200);
+  delay(200);
+  Serial.println("ESP32 Blink Ready!");
 }
 
 void loop() {
@@ -114,8 +119,19 @@ void loop() {
   Serial.println("LED ON");
   delay(500);
   digitalWrite(LED_PIN, LOW);
+  Serial.println("LED OFF");
   delay(500);
 }`,
+  },
+  {
+    id: 'tft_test',
+    label: 'ST7735 1.8" TFT Test (CS 4, DC 16, RST 17)',
+    code: getPresetCode('st7735-tft'),
+  },
+  {
+    id: 'tft_joy_keypad',
+    label: 'Joystick & 4x4 Keypad Test in TFT',
+    code: getPresetCode('tft-joystick-keypad'),
   },
   {
     id: 'button',
@@ -230,21 +246,35 @@ function createDefaultSketches(): SavedSketch[] {
       id: 'sk-blink',
       name: 'blink_serial.ino',
       board: 'esp32',
-      code: ARDUINO_PRESETS[0].code,
+      code: getPresetCode('blink-serial', SAFE_SNIPPETS[0].code),
+      updatedAt: now,
+    },
+    {
+      id: 'sk-tft-test',
+      name: 'tft_test.ino',
+      board: 'esp32',
+      code: getPresetCode('st7735-tft'),
+      updatedAt: now,
+    },
+    {
+      id: 'sk-tft-joy-keypad',
+      name: 'tft_joystick_keypad.ino',
+      board: 'esp32',
+      code: getPresetCode('tft-joystick-keypad'),
       updatedAt: now,
     },
     {
       id: 'sk-button',
       name: 'safe_button_led.ino',
       board: 'esp32',
-      code: SAFE_SNIPPETS[1].code,
+      code: SAFE_SNIPPETS.find((s) => s.id === 'button')?.code ?? SAFE_SNIPPETS[0].code,
       updatedAt: now,
     },
     {
       id: 'sk-dual',
       name: 'dual_esp_uart.ino',
       board: 'esp32',
-      code: ARDUINO_PRESETS[1].code,
+      code: getPresetCode('dual-esp-serial2'),
       updatedAt: now,
     },
   ];
@@ -291,7 +321,29 @@ function loadSavedSketches(): SavedSketch[] {
     if (!raw) return createDefaultSketches();
     const parsed = JSON.parse(raw) as unknown;
     const clean = parseSafeSketchesArray(parsed);
-    return clean.length > 0 ? clean : createDefaultSketches();
+    if (clean.length === 0) return createDefaultSketches();
+
+    const defaults = createDefaultSketches();
+    const freshBlink = defaults.find((d) => d.id === 'sk-blink');
+    let result = clean.map((sk) => {
+      if (
+        sk.id === 'sk-blink' &&
+        freshBlink &&
+        (/mpython|micropython|nodemcu-32s ready|pulse #/i.test(sk.code) ||
+          (sk.code.includes('LED ON') && !sk.code.includes('LED OFF')))
+      ) {
+        return { ...sk, code: freshBlink.code, updatedAt: new Date().toISOString() };
+      }
+      return sk;
+    });
+
+    for (const essentialId of ['sk-tft-test', 'sk-tft-joy-keypad']) {
+      const essential = defaults.find((d) => d.id === essentialId);
+      if (essential && !result.some((s) => s.id === essentialId)) {
+        result = [...result, essential];
+      }
+    }
+    return result;
   } catch {
     return createDefaultSketches();
   }

@@ -1,3 +1,5 @@
+import { ARDUINO_PRESETS } from './arduinoToMicropython';
+
 export type CodeCategory = 'all' | 'basics' | 'sensors' | 'comms';
 
 export interface ExampleSketch {
@@ -11,27 +13,54 @@ export interface ExampleSketch {
   code: string;
 }
 
+const presetCode = (id: string) => ARDUINO_PRESETS.find((p) => p.id === id)?.code ?? '';
+
 export const EXAMPLE_SKETCHES: ExampleSketch[] = [
   {
     id: 'led-blink',
-    title: 'LED Blink',
+    title: 'LED Blink & Serial (LED ON / OFF)',
     category: 'basics',
     board: 'Arduino / ESP32 / Pico',
     filename: 'led_blink.ino',
-    summary: 'Turn the built-in LED on and off every half second to verify your board works.',
+    summary: 'Turn the built-in LED on and off every half second and print LED ON / LED OFF to the Serial Monitor.',
     wiring: 'Built-in LED on GPIO 2 (ESP32) or pin 13 (Arduino Uno).',
     code: `const int LED_PIN = 2; // Use 13 on Arduino Uno
 
 void setup() {
   pinMode(LED_PIN, OUTPUT);
+  Serial.begin(115200);
+  delay(200);
+  Serial.println("ESP32 Blink Ready!");
 }
 
 void loop() {
   digitalWrite(LED_PIN, HIGH);
+  Serial.println("LED ON");
   delay(500);
   digitalWrite(LED_PIN, LOW);
+  Serial.println("LED OFF");
   delay(500);
 }`,
+  },
+  {
+    id: 'tft-test',
+    title: 'ST7735 1.8" SPI TFT Color Test',
+    category: 'basics',
+    board: 'ESP32',
+    filename: 'tft_test.ino',
+    summary: 'Zero-library raw SPI test for the 1.8" ST7735 TFT (color bars, pin check, animated progress bar, and Serial heartbeat).',
+    wiring: 'SCK→18, MOSI→23, CS→4, DC→16, RST→17, VCC/BLK→3V3, GND→GND.',
+    code: presetCode('st7735-tft'),
+  },
+  {
+    id: 'tft-joystick-keypad',
+    title: 'Joystick & 4x4 Keypad Test in TFT',
+    category: 'sensors',
+    board: 'ESP32',
+    filename: 'tft_joystick_keypad.ino',
+    summary: 'Live KY-023 thumbstick radar dot + 4x4 keypad highlight grid rendered directly on the 1.8" ST7735 TFT screen and Serial Monitor.',
+    wiring: 'TFT: CS4/DC16/RST17/SCK18/MOSI23 · Joystick: VRX34/VRY35/SW27/3V3 · Keypad Rows:32,33,21,22 Cols:13,14,25,26.',
+    code: presetCode('tft-joystick-keypad'),
   },
   {
     id: 'button-led',
