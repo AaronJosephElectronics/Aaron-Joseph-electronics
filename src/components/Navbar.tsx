@@ -6,7 +6,7 @@ import { PWAInstallButton } from '../hooks/usePWAInstall';
 import { ExperienceMode, useExperienceMode } from '../context/ExperienceModeContext';
 import { useToolFinder } from '../context/ToolFinderContext';
 
-export type AppView = 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'st-joseph-code' | 'weather-station';
+export type AppView = 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'st-joseph-code' | 'weather-station' | 'promo';
 
 interface NavbarProps {
   activeView: AppView;

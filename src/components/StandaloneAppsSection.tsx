@@ -121,13 +121,20 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
           ))}
         </div>
 
-        <div className="flex flex-col items-center pt-1">
+        <div className="flex flex-col items-center gap-3 pt-1">
           <ChromeInstallFallbackButton
             defaultApp="esp"
             allowSwitchApp
             variant="inline"
             className="flex flex-col items-center"
           />
+          <button
+            type="button"
+            onClick={() => onNavigate('promo')}
+            className="text-xs font-semibold text-[#075985] hover:underline whitespace-nowrap"
+          >
+            Open Promo Ad Studio (15s–60s Free Video Generator) →
+          </button>
         </div>
       </div>
     </section>

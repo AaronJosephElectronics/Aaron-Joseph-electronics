@@ -170,6 +170,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             <a href="#/weather-station" onClick={(e) => go(e, 'weather-station')} className="hover:text-[#075985] font-medium">
               Weather Station
             </a>
+            <a href="#/promo" onClick={(e) => go(e, 'promo')} className="hover:text-[#075985] font-medium">
+              Promo Ad Studio
+            </a>
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <button

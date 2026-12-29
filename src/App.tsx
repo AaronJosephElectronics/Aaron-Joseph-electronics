@@ -12,6 +12,7 @@ import { StJosephAppDemoPage } from './components/StJosephAppDemoPage';
 import { StJosephLedDemoPage } from './components/StJosephLedDemoPage';
 import { StJosephCodePage } from './components/StJosephCodePage';
 import { WeatherStationPage } from './components/WeatherStationPage';
+import { PromoStudioPage } from './components/PromoStudioPage';
 import { Footer } from './components/Footer';
 import { TrustInfoModal, TrustTab } from './components/TrustInfoModal';
 import { ModePickerModal } from './components/ModePickerModal';
@@ -26,6 +27,7 @@ function viewFromLocation(): AppView {
   if (path === '/st-joseph-esp' || hash.startsWith('#/st-joseph-esp')) return 'st-joseph-esp';
   if (path === '/st-joseph-led' || hash.startsWith('#/st-joseph-led')) return 'st-joseph-led';
   if (path === '/st-joseph-code' || hash.startsWith('#/st-joseph-code')) return 'st-joseph-code';
+  if (path === '/promo' || hash.startsWith('#/promo')) return 'promo';
   if (hash.startsWith('#/port-city-2')) return 'port-city-2';
   if (hash.startsWith('#/st-joseph-app-demo')) return 'st-joseph-app-demo';
   if (hash.startsWith('#/weather-station')) return 'weather-station';
@@ -203,6 +205,11 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    if (nextView === 'promo') {
+      window.location.hash = '#/promo';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (anchor) {
       window.history.replaceState(null, '', anchor);
       jumpToSection(anchor);
@@ -354,7 +361,9 @@ export default function App() {
                 ? 'Dedicated Game Page · Port City 2'
                 : view === 'weather-station'
                   ? 'Hardware Project · Weather Station'
-                  : 'Separate Demo · St. Joseph Coding App Demo'}
+                  : view === 'promo'
+                    ? 'Promo Ad Studio · 60fps Video Generator'
+                    : 'Separate Demo · St. Joseph Coding App Demo'}
             </span>
           </div>
         </div>
@@ -400,6 +409,7 @@ export default function App() {
         {view === 'st-joseph-led' && <StJosephLedDemoPage />}
         {view === 'st-joseph-code' && <StJosephCodePage />}
         {view === 'weather-station' && <WeatherStationPage />}
+        {view === 'promo' && <PromoStudioPage />}
       </main>
 
       {isIndependentApp ? (
