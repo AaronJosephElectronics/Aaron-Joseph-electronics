@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Check, Copy, ExternalLink } from 'lucide-react';
 import { AppView, Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
 import { WorkspaceShell } from './components/WorkspaceShell';
@@ -36,6 +36,7 @@ export default function App() {
   const [view, setView] = useState<AppView>(() => viewFromLocation());
   const [trustModalOpen, setTrustModalOpen] = useState(false);
   const [trustTab, setTrustTab] = useState<TrustTab>('privacy');
+  const [copiedAppLink, setCopiedAppLink] = useState(false);
   const { installPhase, resetInstallStatus } = usePWAInstall();
   const { jumpToSection } = useToolFinder();
 
@@ -213,13 +214,36 @@ export default function App() {
 
   const isIndependentApp =
     view === 'st-joseph-esp' || view === 'st-joseph-led' || view === 'st-joseph-code';
-  const independentAppName =
+  const independentAppMeta =
     view === 'st-joseph-esp'
-      ? 'St. Joseph ESP'
+      ? {
+          name: 'St. Joseph ESP',
+          path: '/st-joseph-esp',
+          url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-esp',
+        }
       : view === 'st-joseph-led'
-        ? 'St. Joseph LED'
-        : 'St. Joseph Code';
+        ? {
+            name: 'St. Joseph LED',
+            path: '/st-joseph-led',
+            url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-led',
+          }
+        : {
+            name: 'St. Joseph Code',
+            path: '/st-joseph-code',
+            url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-code',
+          };
+  const independentAppName = independentAppMeta.name;
   const ajeWebsiteUrl = 'https://aaron-joseph-electronics.onrender.com/';
+
+  const handleCopyOwnAppLink = async () => {
+    try {
+      await navigator.clipboard.writeText(independentAppMeta.url);
+      setCopiedAppLink(true);
+      window.setTimeout(() => setCopiedAppLink(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   return (
     <div id="top" className="min-h-screen flex flex-col bg-white text-[#1F2328]">
@@ -237,19 +261,79 @@ export default function App() {
               <span className="font-serif text-sm sm:text-base font-bold text-[#1F2328] truncate">
                 {independentAppName}
               </span>
-              <span className="hidden sm:inline text-xs font-medium text-slate-500 whitespace-nowrap">
+              <span className="hidden lg:inline text-xs font-medium text-slate-500 whitespace-nowrap">
                 · Independent App
               </span>
             </div>
+
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+              <div className="hidden sm:inline-flex items-center rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 gap-2">
+                <a
+                  href={independentAppMeta.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-mono font-semibold text-[#075985] hover:underline truncate max-w-[260px] md:max-w-none"
+                >
+                  {independentAppMeta.path}
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyOwnAppLink()}
+                  className="inline-flex items-center gap-1 rounded bg-white hover:bg-slate-100 border border-slate-300 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 transition-colors shrink-0"
+                >
+                  {copiedAppLink ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <a
+                href={ajeWebsiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#075985] hover:text-[#0C4A6E] transition-colors whitespace-nowrap shrink-0"
+              >
+                <span className="hidden sm:inline">Aaron Joseph Electronics Website</span>
+                <span className="sm:hidden">AJE Website</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+
+          <div className="sm:hidden border-t border-slate-100 bg-[#F8FAFC] px-4 py-1.5 flex items-center justify-between gap-2">
             <a
-              href={ajeWebsiteUrl}
+              href={independentAppMeta.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#075985] hover:text-[#0C4A6E] transition-colors whitespace-nowrap shrink-0"
+              className="text-[11px] font-mono font-semibold text-[#075985] hover:underline truncate"
             >
-              <span>Aaron Joseph Electronics Website</span>
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {independentAppMeta.url.replace('https://', '')}
             </a>
+            <button
+              type="button"
+              onClick={() => void handleCopyOwnAppLink()}
+              className="inline-flex items-center gap-1 rounded bg-white border border-slate-300 px-2 py-0.5 text-[11px] font-semibold text-slate-700 shrink-0"
+            >
+              {copiedAppLink ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" aria-hidden="true" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
           </div>
         </header>
       )}
@@ -320,7 +404,7 @@ export default function App() {
 
       {isIndependentApp ? (
         <footer className="bg-white border-t border-slate-200 py-6">
-          <div className="max-w-[1200px] mx-auto px-6 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+          <div className="max-w-[1200px] mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-600">
             <span className="inline-flex items-center gap-2 font-serif font-bold text-[#1F2328]">
               <img
                 src="/st-joseph-photo.png"
@@ -329,7 +413,18 @@ export default function App() {
               />
               <span>{independentAppName}</span>
             </span>
-            <div className="flex flex-wrap items-center gap-4">
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <a
+                href={independentAppMeta.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-mono font-semibold text-[#075985] hover:underline"
+              >
+                <span>{independentAppMeta.url.replace('https://', '')}</span>
+                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+              </a>
+              <span aria-hidden="true" className="text-slate-300">|</span>
               <button
                 type="button"
                 onClick={() => openTrustTab('privacy')}
