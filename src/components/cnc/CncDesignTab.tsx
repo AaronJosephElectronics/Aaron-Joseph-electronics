@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Box, Download, FileCode, Layers, Shapes, Trash2, Type, Upload } from 'lucide-react';
+import { ArrowRight, Download, ExternalLink, FileCode, Layers, PenTool, Shapes, Trash2, Type, Upload } from 'lucide-react';
 import {
   CncMachineConfig,
   convertSvgToGcode,
@@ -12,7 +12,12 @@ import {
   StackShapeId,
   TestPatternId,
 } from '../../utils/cncGrbl';
-import { deleteSyncedJob, listSyncedJobs, subscribeSyncedJobs, SyncedCncJob } from '../../utils/cnc3dSync';
+import {
+  deleteSynced2dJob,
+  listSynced2dJobs,
+  subscribeSynced2dJobs,
+  Synced2dJob,
+} from '../../utils/cnc2dSync';
 
 interface CncDesignTabProps {
   config: CncMachineConfig;
@@ -22,7 +27,7 @@ interface CncDesignTabProps {
   onSendToControl: () => void;
 }
 
-type DesignSource = 'text' | 'pattern' | 'svg' | '3d-pen' | 'synced' | 'raw';
+type DesignSource = 'text' | 'pattern' | 'svg' | 'synced' | '3d-pen' | 'raw';
 
 const PATTERNS: Array<{ id: TestPatternId; label: string; hint: string }> = [
   { id: 'square', label: 'Calibration Square', hint: 'Checks X/Y size & diagonals' },
@@ -48,21 +53,21 @@ export const CncDesignTab: React.FC<CncDesignTabProps> = ({
   const [pauseEachLayer, setPauseEachLayer] = useState(true);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
-  const [syncedJobs, setSyncedJobs] = useState<SyncedCncJob[]>([]);
+  const [syncedJobs, setSyncedJobs] = useState<Synced2dJob[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
     const refresh = () => {
-      void listSyncedJobs().then((jobs) => {
+      void listSynced2dJobs().then((jobs) => {
         if (active) setSyncedJobs(jobs);
       });
     };
     refresh();
-    const unsub = subscribeSyncedJobs(refresh);
+    const unsubscribe = subscribeSynced2dJobs(refresh);
     return () => {
       active = false;
-      unsub();
+      unsubscribe();
     };
   }, []);
 
@@ -151,8 +156,8 @@ export const CncDesignTab: React.FC<CncDesignTabProps> = ({
             { id: 'text', label: 'Text Plotter', Icon: Type },
             { id: 'pattern', label: 'Test Shapes', Icon: Shapes },
             { id: 'svg', label: 'Import SVG', Icon: Upload },
+            { id: 'synced', label: syncedJobs.length > 0 ? `From 2D (${syncedJobs.length})` : 'From 2D', Icon: PenTool },
             { id: '3d-pen', label: '3D Pen Accessory', Icon: Layers },
-            { id: 'synced', label: syncedJobs.length > 0 ? `From 3D (${syncedJobs.length})` : 'From 3D', Icon: Box },
             { id: 'raw', label: 'Raw G-Code', Icon: FileCode },
           ] as Array<{ id: DesignSource; label: string; Icon: React.FC<{ className?: string }> }>
         ).map(({ id, label, Icon }) => {
@@ -267,6 +272,93 @@ export const CncDesignTab: React.FC<CncDesignTabProps> = ({
             </div>
           )}
 
+          {source === 'synced' && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[#1F2328]">Drawings from St. Joseph 2D</h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Saved offline on your device. Tap Sync with CNC inside St. Joseph 2D and it appears here instantly.
+                  </p>
+                </div>
+                <a
+                  href="/st-joseph-2d"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#075985] bg-[#F0F9FF] border border-[#075985]/25 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <span>Open St. Joseph 2D</span>
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+              </div>
+
+              {syncedJobs.length === 0 ? (
+                <div className="rounded-xl bg-slate-50 border border-dashed border-slate-300 p-5 text-center space-y-2.5">
+                  <p className="text-xs text-slate-600">
+                    No synced 2D drawings yet. Sketch lines, angles, boxes, circles, or text in <strong>St. Joseph 2D</strong> and tap <strong>Sync with CNC</strong>.
+                  </p>
+                  <a
+                    href="/st-joseph-2d"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors"
+                  >
+                    <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Launch St. Joseph 2D</span>
+                  </a>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {syncedJobs.map((job) => (
+                    <div
+                      key={job.id}
+                      className="p-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#1F2328] truncate">{job.name}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {job.widthMm.toFixed(1)}×{job.heightMm.toFixed(1)} mm · {job.itemCount} item{job.itemCount === 1 ? '' : 's'}
+                          {job.multiPassThickness ? ' · Multi-pass fill' : ''} · {new Date(job.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setErrorMessage('');
+                            onChangeGcode(job.gcode, job.name);
+                            setStatusMessage(`Loaded "${job.name}" from St. Joseph 2D.`);
+                          }}
+                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          Load
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setErrorMessage('');
+                            onChangeGcode(job.gcode, job.name);
+                            onSendToControl();
+                          }}
+                          className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <span>Load &amp; Run</span>
+                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${job.name}`}
+                          onClick={() => {
+                            void deleteSynced2dJob(job.id);
+                          }}
+                          className="min-h-[38px] px-2.5 py-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {source === '3d-pen' && (
             <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
               <div>
@@ -354,67 +446,6 @@ export const CncDesignTab: React.FC<CncDesignTabProps> = ({
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
-            </div>
-          )}
-
-          {source === 'synced' && (
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-[#1F2328]">Synced from St. Joseph 3D</h3>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    Models synced from St. Joseph 3D appear here automatically (stored offline on your device).
-                  </p>
-                </div>
-                <a
-                  href="/st-joseph-3d"
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold text-[#075985] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg whitespace-nowrap"
-                >
-                  <span>Open St. Joseph 3D</span>
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </a>
-              </div>
-
-              {syncedJobs.length === 0 ? (
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 leading-relaxed">
-                  No synced files yet. Open <strong>St. Joseph 3D</strong>, build or import a `.STL`/`.OBJ`/`.GLTF` model, and tap <strong>Sync with CNC</strong>.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {syncedJobs.map((job) => (
-                    <div key={job.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="text-sm font-semibold text-[#1F2328] truncate">{job.name}</div>
-                        <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                          {job.widthMm}×{job.depthMm}×{job.heightMm} mm · {job.layerCount} layers
-                          {job.supportsEnabled ? ' · pillar supports' : job.hasOverhang ? ' · overhang warning' : ''}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onChangeGcode(job.gcode, job.name);
-                            setStatusMessage(`Loaded "${job.name}" from St. Joseph 3D.`);
-                            onSendToControl();
-                          }}
-                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-[#075985] hover:bg-[#0C4A6E] rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          Load &amp; Run
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void deleteSyncedJob(job.id)}
-                          aria-label={`Remove ${job.name}`}
-                          className="min-h-[38px] p-2 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           )}
 

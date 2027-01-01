@@ -12,7 +12,7 @@ import { StJosephAppDemoPage } from './components/StJosephAppDemoPage';
 import { StJosephLedDemoPage } from './components/StJosephLedDemoPage';
 import { StJosephCodePage } from './components/StJosephCodePage';
 import { StJosephCncPage } from './components/StJosephCncPage';
-import { StJoseph3dPage } from './components/StJoseph3dPage';
+import { StJoseph2dPage } from './components/StJoseph2dPage';
 import { WeatherStationPage } from './components/WeatherStationPage';
 import { Footer } from './components/Footer';
 import { TrustInfoModal, TrustTab } from './components/TrustInfoModal';
@@ -29,7 +29,7 @@ function viewFromLocation(): AppView {
   if (path === '/st-joseph-led' || hash.startsWith('#/st-joseph-led')) return 'st-joseph-led';
   if (path === '/st-joseph-code' || hash.startsWith('#/st-joseph-code')) return 'st-joseph-code';
   if (path === '/st-joseph-cnc' || hash.startsWith('#/st-joseph-cnc')) return 'st-joseph-cnc';
-  if (path === '/st-joseph-3d' || hash.startsWith('#/st-joseph-3d')) return 'st-joseph-3d';
+  if (path === '/st-joseph-2d' || hash.startsWith('#/st-joseph-2d')) return 'st-joseph-2d';
   if (hash.startsWith('#/port-city-2')) return 'port-city-2';
   if (hash.startsWith('#/st-joseph-app-demo')) return 'st-joseph-app-demo';
   if (hash.startsWith('#/weather-station')) return 'weather-station';
@@ -78,7 +78,7 @@ export default function App() {
           fetch('/st-joseph-led', { credentials: 'same-origin' }),
           fetch('/st-joseph-code', { credentials: 'same-origin' }),
           fetch('/st-joseph-cnc', { credentials: 'same-origin' }),
-          fetch('/st-joseph-3d', { credentials: 'same-origin' }),
+          fetch('/st-joseph-2d', { credentials: 'same-origin' }),
         ]);
       })
       .catch(() => {
@@ -123,13 +123,13 @@ export default function App() {
                   title: 'St. Joseph CNC — Aaron Joseph Electronics',
                   appTitle: 'St. Joseph CNC',
                 }
-              : view === 'st-joseph-3d'
+              : view === 'st-joseph-2d'
                 ? {
-                    manifest: '/manifest-st-joseph-3d.json',
-                    appleIcon: '/st-joseph-3d-apple.png',
-                    icon: '/st-joseph-3d-192.png',
-                    title: 'St. Joseph 3D — Aaron Joseph Electronics',
-                    appTitle: 'St. Joseph 3D',
+                    manifest: '/manifest-st-joseph-2d.json',
+                    appleIcon: '/st-joseph-2d-apple.png',
+                    icon: '/st-joseph-2d-192.png',
+                    title: 'St. Joseph 2D — Aaron Joseph Electronics',
+                    appTitle: 'St. Joseph 2D',
                   }
                 : {
                     manifest: '/manifest.webmanifest',
@@ -163,7 +163,7 @@ export default function App() {
         view === 'st-joseph-led' ||
         view === 'st-joseph-code' ||
         view === 'st-joseph-cnc' ||
-        view === 'st-joseph-3d'
+        view === 'st-joseph-2d'
       ) {
         svgIconLink.setAttribute('type', 'image/png');
         svgIconLink.setAttribute('href', meta.icon);
@@ -201,8 +201,8 @@ export default function App() {
       window.location.assign('/st-joseph-cnc');
       return;
     }
-    if (nextView === 'st-joseph-3d' && window.location.pathname !== '/st-joseph-3d') {
-      window.location.assign('/st-joseph-3d');
+    if (nextView === 'st-joseph-2d' && window.location.pathname !== '/st-joseph-2d') {
+      window.location.assign('/st-joseph-2d');
       return;
     }
     if (
@@ -211,7 +211,7 @@ export default function App() {
         window.location.pathname === '/st-joseph-led' ||
         window.location.pathname === '/st-joseph-code' ||
         window.location.pathname === '/st-joseph-cnc' ||
-        window.location.pathname === '/st-joseph-3d')
+        window.location.pathname === '/st-joseph-2d')
     ) {
       window.location.assign(anchor ? `/${anchor}` : '/');
       return;
@@ -236,7 +236,7 @@ export default function App() {
       nextView === 'st-joseph-led' ||
       nextView === 'st-joseph-code' ||
       nextView === 'st-joseph-cnc' ||
-      nextView === 'st-joseph-3d'
+      nextView === 'st-joseph-2d'
     ) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -260,7 +260,7 @@ export default function App() {
     view === 'st-joseph-led' ||
     view === 'st-joseph-code' ||
     view === 'st-joseph-cnc' ||
-    view === 'st-joseph-3d';
+    view === 'st-joseph-2d';
   const independentAppMeta =
     view === 'st-joseph-esp'
       ? {
@@ -280,16 +280,16 @@ export default function App() {
               path: '/st-joseph-code',
               url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-code',
             }
-          : view === 'st-joseph-3d'
+          : view === 'st-joseph-cnc'
             ? {
-                name: 'St. Joseph 3D',
-                path: '/st-joseph-3d',
-                url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-3d',
-              }
-            : {
                 name: 'St. Joseph CNC',
                 path: '/st-joseph-cnc',
                 url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-cnc',
+              }
+            : {
+                name: 'St. Joseph 2D',
+                path: '/st-joseph-2d',
+                url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-2d',
               };
   const independentAppName = independentAppMeta.name;
   const ajeWebsiteUrl = 'https://aaron-joseph-electronics.onrender.com/';
@@ -459,7 +459,7 @@ export default function App() {
         {view === 'st-joseph-led' && <StJosephLedDemoPage />}
         {view === 'st-joseph-code' && <StJosephCodePage />}
         {view === 'st-joseph-cnc' && <StJosephCncPage />}
-        {view === 'st-joseph-3d' && <StJoseph3dPage />}
+        {view === 'st-joseph-2d' && <StJoseph2dPage />}
         {view === 'weather-station' && <WeatherStationPage />}
       </main>
 

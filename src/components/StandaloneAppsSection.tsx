@@ -62,16 +62,16 @@ const STANDALONE_CARDS = [
     ],
   },
   {
-    key: '3d' as const,
-    view: 'st-joseph-3d' as const,
-    title: 'St. Joseph 3D',
-    subtitle: 'Parametric CAD · + File Import & Sync with CNC',
+    key: '2d' as const,
+    view: 'st-joseph-2d' as const,
+    title: 'St. Joseph 2D',
+    subtitle: 'Circuit-Style 2D CAD Sketcher & CNC Sync · Offline Ready',
     description:
-      'Lightweight Onshape-style 3D designer for phone and desktop — sketch, extrude, revolve, import .STL/.OBJ/.GLTF models, and sync straight to St. Joseph CNC.',
+      'Draw crisp 2D paths using your real mouse pointer or finger — place lines, angles, curves, shapes & text, then click any part to edit exact mm or degrees.',
     highlights: [
-      'Feature Tree with Box, Cylinder, Polygon, Sketch & Revolve',
-      'Overhang warnings, optional pillar supports & .STL export',
-      'Offline Sync with CNC via shared device storage',
+      'Real pointer/touch drafting with endpoint & grid snapping',
+      'Click any drawn item to adjust length, angle, thickness & color',
+      'Open .SVG files, export .SVG/.GCODE & sync straight to St. Joseph CNC',
     ],
   },
 ];

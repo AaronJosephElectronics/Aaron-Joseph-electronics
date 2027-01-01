@@ -463,9 +463,9 @@ export function formatMm(n: number, digits = 2): string {
 }
 
 // Single-stroke geometric vector font (0..1 x 0..1 normalized per glyph)
-type StrokePolyline = Array<[number, number]>;
+export type StrokePolyline = Array<[number, number]>;
 
-const VECTOR_GLYPHS: Record<string, StrokePolyline[]> = {
+export const VECTOR_GLYPHS: Record<string, StrokePolyline[]> = {
   A: [[[0, 0], [0.5, 1], [1, 0]], [[0.2, 0.38], [0.8, 0.38]]],
   B: [[[0, 0], [0, 1], [0.7, 1], [0.9, 0.85], [0.9, 0.65], [0.7, 0.52], [0, 0.52]], [[0.7, 0.52], [0.95, 0.38], [0.95, 0.14], [0.7, 0], [0, 0]]],
   C: [[[0.95, 0.85], [0.7, 1], [0.25, 1], [0, 0.78], [0, 0.22], [0.25, 0], [0.7, 0], [0.95, 0.15]]],
@@ -510,7 +510,7 @@ const VECTOR_GLYPHS: Record<string, StrokePolyline[]> = {
   '!': [[[0.5, 1], [0.5, 0.32]], [[0.5, 0.12], [0.5, 0]]],
 };
 
-function polylinesToGcode(
+export function polylinesToGcode(
   polylines: StrokePolyline[],
   cfg: Pick<CncMachineConfig, 'bedX' | 'bedY' | 'toolFeedRate' | 'zUp' | 'zDown' | 'useSpindleRelay'>,
   title: string
@@ -539,7 +539,7 @@ function polylinesToGcode(
   return [...header, ...body, ...footer].join('\n');
 }
 
-function fitPolylinesIntoBed(polylines: StrokePolyline[], bedX: number, bedY: number, marginMm: number): StrokePolyline[] {
+export function fitPolylinesIntoBed(polylines: StrokePolyline[], bedX: number, bedY: number, marginMm: number): StrokePolyline[] {
   let minX = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;

@@ -3,7 +3,7 @@ import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { ChromeInstallFallbackButton } from './ApkFallbackGuide';
 
-export type StandaloneAppId = 'esp' | 'led' | 'code' | 'cnc' | '3d';
+export type StandaloneAppId = 'esp' | 'led' | 'code' | 'cnc' | '2d';
 
 const ST_JOSEPH_ICON_SRC = '/st-joseph-photo.png';
 
@@ -12,7 +12,7 @@ export const STANDALONE_APP_META: Record<
   {
     name: string;
     path: string;
-    view: 'st-joseph-esp' | 'st-joseph-led' | 'st-joseph-code' | 'st-joseph-cnc' | 'st-joseph-3d';
+    view: 'st-joseph-esp' | 'st-joseph-led' | 'st-joseph-code' | 'st-joseph-cnc' | 'st-joseph-2d';
     manifestPath: string;
     icon512: string;
   }
@@ -45,12 +45,12 @@ export const STANDALONE_APP_META: Record<
     manifestPath: '/manifest-st-joseph-cnc.json',
     icon512: '/st-joseph-cnc-512.png',
   },
-  '3d': {
-    name: 'St. Joseph 3D',
-    path: '/st-joseph-3d',
-    view: 'st-joseph-3d',
-    manifestPath: '/manifest-st-joseph-3d.json',
-    icon512: '/st-joseph-3d-512.png',
+  '2d': {
+    name: 'St. Joseph 2D',
+    path: '/st-joseph-2d',
+    view: 'st-joseph-2d',
+    manifestPath: '/manifest-st-joseph-2d.json',
+    icon512: '/st-joseph-2d-512.png',
   },
 };
 

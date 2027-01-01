@@ -1561,15 +1561,15 @@ async function startServer() {
         'Simple phone and desktop GRBL 1.1 CNC controller with Android WebUSB OTG, desktop Web Serial, live simulator, G-code maker, calibration tools, and optional 3D pen accessory support.',
       appTitle: 'St. Joseph CNC',
     },
-    '/st-joseph-3d': {
-      manifest: '/manifest-st-joseph-3d.json',
-      appleIcon: '/st-joseph-3d-apple.png',
-      icon: '/st-joseph-3d-192.png',
-      socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-3d-512.png',
-      title: 'St. Joseph 3D — Simple Onshape-Style CAD & Sync with CNC',
+    '/st-joseph-2d': {
+      manifest: '/manifest-st-joseph-2d.json',
+      appleIcon: '/st-joseph-2d-apple.png',
+      icon: '/st-joseph-2d-192.png',
+      socialImage: 'https://aaron-joseph-electronics.onrender.com/st-joseph-2d-512.png',
+      title: 'St. Joseph 2D — Circuit-Style 2D CAD & CNC Sync',
       description:
-        'Lightweight Onshape-style 3D CAD designer with sketch-and-extrude features, STL/OBJ/GLTF import, part splitter, overhang check, outline G-code slicer, and offline Sync with CNC.',
-      appTitle: 'St. Joseph 3D',
+        'Free offline-ready 2D CAD sketcher by Aaron Joseph Electronics: draw lines, angles, curves, boxes, circles, and text with real mouse/touch pointer controls and sync directly to St. Joseph CNC.',
+      appTitle: 'St. Joseph 2D',
     },
   };
 
@@ -1656,7 +1656,7 @@ async function startServer() {
     return out;
   }
 
-  app.get(['/manifest-st-joseph-esp.json', '/manifest-st-joseph-led.json', '/manifest-st-joseph-code.json', '/manifest-st-joseph-cnc.json', '/manifest-st-joseph-3d.json'], (req, res) => {
+  app.get(['/manifest-st-joseph-esp.json', '/manifest-st-joseph-led.json', '/manifest-st-joseph-code.json', '/manifest-st-joseph-cnc.json', '/manifest-st-joseph-2d.json'], (req, res) => {
     const fileName = req.path.slice(1);
     const filePath = isProduction
       ? path.resolve(__dirname, 'dist', fileName)
@@ -1724,7 +1724,7 @@ async function startServer() {
       appType: 'spa',
     });
 
-    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/', '/st-joseph-code', '/st-joseph-code/', '/st-joseph-cnc', '/st-joseph-cnc/', '/st-joseph-3d', '/st-joseph-3d/'], async (req, res, next) => {
+    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/', '/st-joseph-code', '/st-joseph-code/', '/st-joseph-cnc', '/st-joseph-cnc/', '/st-joseph-2d', '/st-joseph-2d/'], async (req, res, next) => {
       try {
         const cleanPath = req.path.replace(/\/+$/, '');
         const override = STANDALONE_HTML_OVERRIDES[cleanPath];
@@ -1743,7 +1743,7 @@ async function startServer() {
     const distIndexPath = path.join(distPath, 'index.html');
     app.use(express.static(distPath));
 
-    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/', '/st-joseph-code', '/st-joseph-code/', '/st-joseph-cnc', '/st-joseph-cnc/', '/st-joseph-3d', '/st-joseph-3d/'], (req, res) => {
+    app.get(['/st-joseph-esp', '/st-joseph-esp/', '/st-joseph-led', '/st-joseph-led/', '/st-joseph-code', '/st-joseph-code/', '/st-joseph-cnc', '/st-joseph-cnc/', '/st-joseph-2d', '/st-joseph-2d/'], (req, res) => {
       const cleanPath = req.path.replace(/\/+$/, '');
       const override = STANDALONE_HTML_OVERRIDES[cleanPath];
       if (!override) {

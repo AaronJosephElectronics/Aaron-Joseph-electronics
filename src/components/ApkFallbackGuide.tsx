@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 
-export type InstallableAppKey = 'aje' | 'esp' | 'led' | 'code' | 'cnc' | '3d';
+export type InstallableAppKey = 'aje' | 'esp' | 'led' | 'code' | 'cnc' | '2d';
 
 interface AppInstallDetails {
   key: InstallableAppKey;
@@ -63,17 +63,17 @@ export const INSTALLABLE_APPS: Record<InstallableAppKey, AppInstallDetails> = {
     packageId: 'com.aaronjoseph.stjosephcnc',
     manifestUrl: 'https://aaron-joseph-electronics.onrender.com/manifest-st-joseph-cnc.json',
   },
-  '3d': {
-    key: '3d',
-    name: 'St. Joseph 3D',
-    shortName: 'St. Joseph 3D',
-    url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-3d',
-    packageId: 'com.aaronjoseph.stjoseph3d',
-    manifestUrl: 'https://aaron-joseph-electronics.onrender.com/manifest-st-joseph-3d.json',
+  '2d': {
+    key: '2d',
+    name: 'St. Joseph 2D',
+    shortName: 'St. Joseph 2D',
+    url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-2d',
+    packageId: 'com.aaronjoseph.stjoseph2d',
+    manifestUrl: 'https://aaron-joseph-electronics.onrender.com/manifest-st-joseph-2d.json',
   },
 };
 
-const APP_ORDER: InstallableAppKey[] = ['aje', 'esp', 'led', 'code', 'cnc', '3d'];
+const APP_ORDER: InstallableAppKey[] = ['aje', 'esp', 'led', 'code', 'cnc', '2d'];
 
 interface CopyFieldRowProps {
   label: string;
