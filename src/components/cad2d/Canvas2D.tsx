@@ -2,12 +2,14 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Cad2dItem,
   create2dId,
+  getAngleCurveHandle,
   getAnglePoints,
   getArcMidPeak,
   getLineMetrics,
   itemCenterAndEndpoints,
   Point2D,
   round2,
+  sampleAnglePoints,
   sampleArcPoints,
   sampleRectPoints,
   sampleTextPolylines,
@@ -53,7 +55,7 @@ type DragSession =
   | {
       kind: 'move-handle';
       itemId: string;
-      handle: 'p1' | 'p2' | 'bulge' | 'radius' | 'rot';
+      handle: 'p1' | 'p2' | 'bulge' | 'radius' | 'rot' | 'angleRadius';
       snapshot: Cad2dItem[];
       moved: boolean;
     };
@@ -82,8 +84,8 @@ function hitTestItem(pt: Point2D, item: Cad2dItem): number {
     return Math.max(0, distPointToSeg(pt, { x: item.x1, y: item.y1 }, { x: item.x2, y: item.y2 }) - tolPad);
   }
   if (item.type === 'angle') {
-    const { p1, v, p2 } = getAnglePoints(item);
-    return Math.max(0, distToPoly(pt, [p1, v, p2]) - tolPad);
+    const pts = sampleAnglePoints(item, 18);
+    return Math.max(0, distToPoly(pt, pts) - tolPad);
   }
   if (item.type === 'arc') {
     const pts = sampleArcPoints(item.x1, item.y1, item.x2, item.y2, item.bulge, 24);
@@ -145,7 +147,12 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     return pts;
   }, [items]);
 
-  const clientToBed = (clientX: number, clientY: number, snapEndpoints = true): Point2D => {
+  const clientToBed = (
+    clientX: number,
+    clientY: number,
+    snapEndpoints = true,
+    excludeItemId?: string | null
+  ): Point2D => {
     const svg = svgRef.current;
     if (!svg) return { x: 0, y: 0 };
     const pt = svg.createSVGPoint();
@@ -160,7 +167,10 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     if (snapEndpoints && tool !== 'erase') {
       let best: Point2D | null = null;
       let bestDist = endpointSnapDist;
-      for (const v of snapVertices) {
+      const candidates = excludeItemId
+        ? items.filter((it) => it.id !== excludeItemId).flatMap(itemCenterAndEndpoints)
+        : snapVertices;
+      for (const v of candidates) {
         const d = Math.hypot(rawX - v.x, rawY - v.y);
         if (d < bestDist) {
           bestDist = d;
@@ -179,9 +189,9 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     };
   };
 
-  const findHitItemId = (pt: Point2D): string | null => {
+  const findHitItemId = (pt: Point2D, extraTol = 1): string | null => {
     let bestId: string | null = null;
-    let bestDist = hitThreshold;
+    let bestDist = hitThreshold * extraTol;
     // Search in reverse so topmost drawn item wins
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
@@ -199,34 +209,48 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     [items, selectedId]
   );
 
-  const checkSelectedHandle = (pt: Point2D): DragSession['kind'] | 'p1' | 'p2' | 'bulge' | 'radius' | null => {
+  const checkSelectedHandle = (
+    pt: Point2D,
+    pointerScale = 1
+  ): 'move' | 'p1' | 'p2' | 'bulge' | 'radius' | 'angleRadius' | null => {
     if (!selectedItem) return null;
-    const r = Math.max(1.8, maxSpan * 0.045);
+    const endR = Math.max(1.0, maxSpan * 0.026) * pointerScale;
+    const midR = Math.max(1.3, maxSpan * 0.034) * pointerScale;
+
     if (selectedItem.type === 'line') {
-      if (Math.hypot(pt.x - selectedItem.x1, pt.y - selectedItem.y1) <= r) return 'p1';
-      if (Math.hypot(pt.x - selectedItem.x2, pt.y - selectedItem.y2) <= r) return 'p2';
+      const mx = (selectedItem.x1 + selectedItem.x2) / 2;
+      const my = (selectedItem.y1 + selectedItem.y2) / 2;
+      if (Math.hypot(pt.x - mx, pt.y - my) <= midR) return 'move';
+      if (Math.hypot(pt.x - selectedItem.x1, pt.y - selectedItem.y1) <= endR) return 'p1';
+      if (Math.hypot(pt.x - selectedItem.x2, pt.y - selectedItem.y2) <= endR) return 'p2';
     } else if (selectedItem.type === 'arc') {
       const peak = getArcMidPeak(selectedItem);
-      if (Math.hypot(pt.x - peak.x, pt.y - peak.y) <= r) return 'bulge';
-      if (Math.hypot(pt.x - selectedItem.x1, pt.y - selectedItem.y1) <= r) return 'p1';
-      if (Math.hypot(pt.x - selectedItem.x2, pt.y - selectedItem.y2) <= r) return 'p2';
+      if (Math.hypot(pt.x - peak.x, pt.y - peak.y) <= midR) return 'bulge';
+      if (Math.hypot(pt.x - selectedItem.x1, pt.y - selectedItem.y1) <= endR) return 'p1';
+      if (Math.hypot(pt.x - selectedItem.x2, pt.y - selectedItem.y2) <= endR) return 'p2';
     } else if (selectedItem.type === 'circle') {
-      if (Math.hypot(pt.x - (selectedItem.cx + selectedItem.r), pt.y - selectedItem.cy) <= r) return 'radius';
+      if (Math.hypot(pt.x - (selectedItem.cx + selectedItem.r), pt.y - selectedItem.cy) <= midR) return 'radius';
     } else if (selectedItem.type === 'angle') {
-      const { p1, p2 } = getAnglePoints(selectedItem);
-      if (Math.hypot(pt.x - p1.x, pt.y - p1.y) <= r) return 'p1';
-      if (Math.hypot(pt.x - p2.x, pt.y - p2.y) <= r) return 'p2';
+      const { p1, v, p2 } = getAnglePoints(selectedItem);
+      if (selectedItem.jointStyle === 'curve') {
+        const ch = getAngleCurveHandle(selectedItem);
+        if (Math.hypot(pt.x - ch.x, pt.y - ch.y) <= midR) return 'angleRadius';
+      }
+      if (Math.hypot(pt.x - v.x, pt.y - v.y) <= midR) return 'move';
+      if (Math.hypot(pt.x - p1.x, pt.y - p1.y) <= endR) return 'p1';
+      if (Math.hypot(pt.x - p2.x, pt.y - p2.y) <= endR) return 'p2';
     }
     return null;
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const isTouch = e.pointerType === 'touch';
     const rawPt = clientToBed(e.clientX, e.clientY, false);
     const snapPt = clientToBed(e.clientX, e.clientY, true);
 
     if (tool === 'erase') {
-      const hit = findHitItemId(rawPt);
+      const hit = findHitItemId(rawPt, isTouch ? 1.4 : 1);
       if (hit) {
         const next = items.filter((i) => i.id !== hit);
         onChangeItems(next, true);
@@ -237,8 +261,19 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
     if (tool === 'select') {
       // 1. Check active handles on selected item first
-      const h = checkSelectedHandle(rawPt);
-      if (selectedItem && h && (h === 'p1' || h === 'p2' || h === 'bulge' || h === 'radius')) {
+      const h = checkSelectedHandle(rawPt, isTouch ? 1.3 : 1);
+      if (selectedItem && h === 'move') {
+        setDrag({
+          kind: 'move-item',
+          itemId: selectedItem.id,
+          startMouse: rawPt,
+          snapshot: items,
+          moved: false,
+        });
+        e.currentTarget.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (selectedItem && h && (h === 'p1' || h === 'p2' || h === 'bulge' || h === 'radius' || h === 'angleRadius')) {
         setDrag({
           kind: 'move-handle',
           itemId: selectedItem.id,
@@ -250,14 +285,14 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         return;
       }
 
-      // 2. Otherwise check hitting an item to select + drag-move
-      const hit = findHitItemId(rawPt);
+      // 2. Otherwise check hitting an item to select + drag-move smoothly
+      const hit = findHitItemId(rawPt, isTouch ? 1.45 : 1);
       if (hit) {
         onSelect(hit);
         setDrag({
           kind: 'move-item',
           itemId: hit,
-          startMouse: snapPt,
+          startMouse: rawPt,
           snapshot: items,
           moved: false,
         });
@@ -309,18 +344,19 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       return;
     }
 
-    const snapPt = clientToBed(e.clientX, e.clientY, true);
-
     if (drag.kind === 'create') {
+      const snapPt = clientToBed(e.clientX, e.clientY, true);
       const moved = drag.moved || Math.hypot(snapPt.x - drag.start.x, snapPt.y - drag.start.y) >= 1.2;
       setDrag({ ...drag, current: snapPt, moved });
       return;
     }
 
     if (drag.kind === 'move-item') {
-      const dx = round2(snapPt.x - drag.startMouse.x);
-      const dy = round2(snapPt.y - drag.startMouse.y);
-      const moved = drag.moved || Math.hypot(dx, dy) >= 0.4;
+      const rawDx = rawPt.x - drag.startMouse.x;
+      const rawDy = rawPt.y - drag.startMouse.y;
+      const dx = snapMm > 0 ? round2(Math.round(rawDx / snapMm) * snapMm) : round2(rawDx);
+      const dy = snapMm > 0 ? round2(Math.round(rawDy / snapMm) * snapMm) : round2(rawDy);
+      const moved = drag.moved || Math.hypot(rawDx, rawDy) >= 0.4;
       setDrag({ ...drag, moved });
       const next = drag.snapshot.map((it) => (it.id === drag.itemId ? translateCad2dItem(it, dx, dy) : it));
       onChangeItems(next, false);
@@ -328,6 +364,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     }
 
     if (drag.kind === 'move-handle') {
+      const snapPt = clientToBed(e.clientX, e.clientY, true, drag.itemId);
       setDrag({ ...drag, moved: true });
       const next = drag.snapshot.map((it) => {
         if (it.id !== drag.itemId) return it;
@@ -368,6 +405,14 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             while (diff > 180) diff -= 360;
             while (diff < -180) diff += 360;
             return { ...it, arm2, bendAngleDeg: diff };
+          }
+          if (drag.handle === 'angleRadius') {
+            const distFromV = Math.hypot(rawPt.x - it.vx, rawPt.y - it.vy);
+            const halfAngle = (Math.abs(it.bendAngleDeg) * Math.PI) / 360;
+            const factor = Math.max(0.15, (1 / Math.max(0.2, Math.sin(halfAngle))) - 1);
+            const maxR = Math.max(1, round2(Math.min(it.arm1, it.arm2) * 0.85));
+            const jointRadius = Math.max(0.5, Math.min(maxR, round2(distFromV / Math.max(0.35, factor))));
+            return { ...it, jointStyle: 'curve' as const, jointRadius };
           }
         }
         return it;
@@ -417,6 +462,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
           arm2: arm,
           bendAngleDeg: 90,
           rotDeg,
+          jointStyle: 'angle',
+          jointRadius: 3,
           thickness: 0.8,
           color: '#075985',
         };
@@ -532,11 +579,12 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
           />
           {isSel && (
             <>
-              <circle cx={a.x} cy={a.y} r={Math.max(0.9, maxSpan * 0.022)} fill="#FFFFFF" stroke="#1565C0" strokeWidth={0.45} />
-              <circle cx={b.x} cy={b.y} r={Math.max(0.9, maxSpan * 0.022)} fill="#1565C0" stroke="#FFFFFF" strokeWidth={0.45} />
+              <circle cx={a.x} cy={a.y} r={Math.max(0.85, maxSpan * 0.02)} fill="#FFFFFF" stroke="#1565C0" strokeWidth={0.45} />
+              <circle cx={b.x} cy={b.y} r={Math.max(0.85, maxSpan * 0.02)} fill="#FFFFFF" stroke="#1565C0" strokeWidth={0.45} />
+              <circle cx={(a.x + b.x) / 2} cy={(a.y + b.y) / 2} r={Math.max(0.95, maxSpan * 0.022)} fill="#1565C0" stroke="#FFFFFF" strokeWidth={0.45} />
               <text
                 x={(a.x + b.x) / 2}
-                y={(a.y + b.y) / 2 - Math.max(1.2, maxSpan * 0.03)}
+                y={(a.y + b.y) / 2 - Math.max(1.4, maxSpan * 0.036)}
                 textAnchor="middle"
                 fontSize={Math.max(1.8, maxSpan * 0.052)}
                 fontFamily="monospace"
@@ -553,10 +601,17 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
     if (item.type === 'angle') {
       const { p1, v, p2 } = getAnglePoints(item);
+      const sampled = sampleAnglePoints(item, 18);
       const sp1 = toSvg(p1);
       const sv = toSvg(v);
       const sp2 = toSvg(p2);
-      const pts = `${sp1.x},${sp1.y} ${sv.x},${sv.y} ${sp2.x},${sp2.y}`;
+      const curveHandle = toSvg(getAngleCurveHandle(item));
+      const pts = sampled
+        .map((p) => {
+          const s = toSvg(p);
+          return `${s.x.toFixed(2)},${s.y.toFixed(2)}`;
+        })
+        .join(' ');
       return (
         <g key={item.id}>
           {isSel && (
@@ -580,9 +635,12 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
           />
           {isSel && (
             <>
-              <circle cx={sv.x} cy={sv.y} r={Math.max(0.9, maxSpan * 0.022)} fill="#FFFFFF" stroke="#1565C0" strokeWidth={0.45} />
-              <circle cx={sp1.x} cy={sp1.y} r={Math.max(0.85, maxSpan * 0.02)} fill="#1565C0" stroke="#FFFFFF" strokeWidth={0.4} />
-              <circle cx={sp2.x} cy={sp2.y} r={Math.max(0.85, maxSpan * 0.02)} fill="#1565C0" stroke="#FFFFFF" strokeWidth={0.4} />
+              <circle cx={sv.x} cy={sv.y} r={Math.max(0.9, maxSpan * 0.022)} fill="#1565C0" stroke="#FFFFFF" strokeWidth={0.45} />
+              <circle cx={sp1.x} cy={sp1.y} r={Math.max(0.85, maxSpan * 0.02)} fill="#FFFFFF" stroke="#1565C0" strokeWidth={0.4} />
+              <circle cx={sp2.x} cy={sp2.y} r={Math.max(0.85, maxSpan * 0.02)} fill="#FFFFFF" stroke="#1565C0" strokeWidth={0.4} />
+              {item.jointStyle === 'curve' && (
+                <circle cx={curveHandle.x} cy={curveHandle.y} r={Math.max(0.95, maxSpan * 0.022)} fill="#D97706" stroke="#FFFFFF" strokeWidth={0.45} />
+              )}
               <text
                 x={sv.x}
                 y={sv.y - Math.max(1.5, maxSpan * 0.04)}
@@ -592,7 +650,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
                 fontWeight="bold"
                 fill="#0D47A1"
               >
-                {item.bendAngleDeg}°
+                {item.bendAngleDeg}°{item.jointStyle === 'curve' ? ` · Curve R${item.jointRadius ?? 3}` : ''}
               </text>
             </>
           )}

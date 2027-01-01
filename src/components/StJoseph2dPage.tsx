@@ -28,13 +28,21 @@ import {
   CAD2D_COLORS,
   Cad2dItem,
   compute2dBounds,
+  convertArcToAngleJoint,
+  convertArcToLine,
+  convertLineToAngleJoint,
+  convertLineToArc,
   create2dId,
   exportItemsToGcode,
   exportItemsToSvg,
+  findConnectedLineJoints,
   getLineMetrics,
+  mergeLinesIntoAngle,
   parseSvgToCad2dItems,
   round2,
+  splitAngleIntoLines,
   translateCad2dItem,
+  translateLineStartTo,
 } from '../utils/cad2dEngine';
 import { saveSynced2dJob } from '../utils/cnc2dSync';
 import { CncMachineConfig, DEFAULT_MACHINE_CONFIG, downloadTextFile } from '../utils/cncGrbl';
@@ -163,6 +171,25 @@ export const StJoseph2dPage: React.FC = () => {
     if (!selectedId) return;
     setItems((prev) => prev.map((it) => (it.id === selectedId ? updater(it) : it)));
     setSyncDone(false);
+  };
+
+  const replaceSelectedWithJoint = (otherLineId: string, vertex: { x: number; y: number }, jointStyle: 'angle' | 'curve') => {
+    if (!selectedItem || selectedItem.type !== 'line') return;
+    const other = items.find((i): i is Extract<Cad2dItem, { type: 'line' }> => i.id === otherLineId && i.type === 'line');
+    if (!other) return;
+    const jointItem = mergeLinesIntoAngle(selectedItem, other, vertex, jointStyle);
+    const next = items.filter((i) => i.id !== selectedItem.id && i.id !== other.id).concat(jointItem);
+    handleChangeItems(next, true);
+    setSelectedId(jointItem.id);
+    setTool('select');
+  };
+
+  const handleSplitAngleToLines = () => {
+    if (!selectedItem || selectedItem.type !== 'angle') return;
+    const [l1, l2] = splitAngleIntoLines(selectedItem);
+    const next = items.flatMap((it) => (it.id === selectedItem.id ? [l1, l2] : [it]));
+    handleChangeItems(next, true);
+    setSelectedId(l1.id);
   };
 
   const handleNewBlank = () => {
@@ -449,9 +476,20 @@ export const StJoseph2dPage: React.FC = () => {
             <div className="fixed sm:absolute bottom-3 left-3 right-3 sm:left-auto sm:right-4 sm:top-4 sm:bottom-auto z-30 sm:w-[276px] bg-white border border-slate-300 rounded-xl shadow-xl overflow-hidden">
               <div className="px-3.5 py-2 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#1F2328] capitalize">
-                  Edit {selectedItem.type === 'arc' ? 'Arc Curve' : selectedItem.type === 'rect' ? 'Box' : selectedItem.type}
+                  Edit {selectedItem.type === 'arc' ? 'Arc Curve' : selectedItem.type === 'rect' ? 'Box' : selectedItem.type === 'angle' ? (selectedItem.jointStyle === 'curve' ? 'Curve Joint' : 'Angle Joint') : selectedItem.type}
                 </span>
                 <div className="flex items-center gap-1">
+                  {tool !== 'select' && (
+                    <button
+                      type="button"
+                      onClick={() => setTool('select')}
+                      title="Drag & move on canvas"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#075985] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-md whitespace-nowrap"
+                    >
+                      <MousePointer className="w-3 h-3" />
+                      <span>Move</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleDuplicateSelected}
@@ -486,93 +524,272 @@ export const StJoseph2dPage: React.FC = () => {
                 {selectedItem.type === 'line' &&
                   (() => {
                     const m = getLineMetrics(selectedItem);
+                    const joints = findConnectedLineJoints(items, selectedItem.id);
                     return (
-                      <div className="grid grid-cols-2 gap-2">
-                        <NumField
-                          label="Length (mm)"
-                          value={m.length}
-                          min={0.5}
-                          max={400}
-                          step={0.5}
-                          onChange={(len) => updateSelected((cur) => (cur.type === 'line' ? applyLineMetrics(cur, len, m.angleDeg) : cur))}
-                        />
-                        <NumField
-                          label="Angle (°)"
-                          value={m.angleDeg}
-                          min={-180}
-                          max={180}
-                          step={5}
-                          onChange={(ang) => updateSelected((cur) => (cur.type === 'line' ? applyLineMetrics(cur, m.length, ang) : cur))}
-                        />
-                        <NumField
-                          label="Start X (mm)"
-                          value={selectedItem.x1}
-                          min={-50}
-                          max={400}
-                          step={0.5}
-                          onChange={(x1) => updateSelected((cur) => (cur.type === 'line' ? { ...cur, x1 } : cur))}
-                        />
-                        <NumField
-                          label="Start Y (mm)"
-                          value={selectedItem.y1}
-                          min={-50}
-                          max={400}
-                          step={0.5}
-                          onChange={(y1) => updateSelected((cur) => (cur.type === 'line' ? { ...cur, y1 } : cur))}
-                        />
+                      <div className="space-y-2.5">
+                        <div className="space-y-1">
+                          <span className="block text-[11px] font-semibold text-slate-600">Segment / Joint Style</span>
+                          <div className="grid grid-cols-3 gap-1 bg-slate-100 p-0.5 rounded-lg">
+                            <button
+                              type="button"
+                              className="py-1.5 rounded-md text-[11px] font-semibold bg-white text-[#075985] shadow-xs"
+                            >
+                              Line
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateSelected((cur) => (cur.type === 'line' ? convertLineToAngleJoint(cur, 'angle') : cur))}
+                              className="py-1.5 rounded-md text-[11px] font-semibold text-slate-600 hover:text-[#1F2328]"
+                            >
+                              Angle Joint
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateSelected((cur) => (cur.type === 'line' ? convertLineToArc(cur) : cur))}
+                              className="py-1.5 rounded-md text-[11px] font-semibold text-slate-600 hover:text-[#1F2328]"
+                            >
+                              Curve
+                            </button>
+                          </div>
+                        </div>
+
+                        {joints.length > 0 && (
+                          <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-2 space-y-1.5">
+                            <span className="block text-[11px] font-semibold text-[#075985]">
+                              Line Joint at {joints[0].endpoint === 'start' ? 'Start' : 'End'} ({joints[0].bendAngleDeg}°)
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => replaceSelectedWithJoint(joints[0].otherLineId, joints[0].vertex, 'angle')}
+                                className="py-1.5 px-2 rounded-md text-[11px] font-semibold bg-white border border-sky-300 text-[#075985] hover:bg-sky-100"
+                              >
+                                Joint: Angle
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => replaceSelectedWithJoint(joints[0].otherLineId, joints[0].vertex, 'curve')}
+                                className="py-1.5 px-2 rounded-md text-[11px] font-semibold bg-white border border-sky-300 text-[#075985] hover:bg-sky-100"
+                              >
+                                Joint: Curve
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <NumField
+                            label="Length (mm)"
+                            value={m.length}
+                            min={0.5}
+                            max={400}
+                            step={0.5}
+                            onChange={(len) => updateSelected((cur) => (cur.type === 'line' ? applyLineMetrics(cur, len, m.angleDeg) : cur))}
+                          />
+                          <NumField
+                            label="Angle (°)"
+                            value={m.angleDeg}
+                            min={-180}
+                            max={180}
+                            step={5}
+                            onChange={(ang) => updateSelected((cur) => (cur.type === 'line' ? applyLineMetrics(cur, m.length, ang) : cur))}
+                          />
+                          <NumField
+                            label="Move X (mm)"
+                            value={selectedItem.x1}
+                            min={-50}
+                            max={400}
+                            step={0.5}
+                            onChange={(x1) => updateSelected((cur) => (cur.type === 'line' ? translateLineStartTo(cur, x1, cur.y1) : cur))}
+                          />
+                          <NumField
+                            label="Move Y (mm)"
+                            value={selectedItem.y1}
+                            min={-50}
+                            max={400}
+                            step={0.5}
+                            onChange={(y1) => updateSelected((cur) => (cur.type === 'line' ? translateLineStartTo(cur, cur.x1, y1) : cur))}
+                          />
+                        </div>
                       </div>
                     );
                   })()}
 
                 {selectedItem.type === 'angle' && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <NumField
-                      label="Bend Angle (°)"
-                      value={selectedItem.bendAngleDeg}
-                      min={-180}
-                      max={180}
-                      step={5}
-                      onChange={(bendAngleDeg) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, bendAngleDeg } : cur))}
-                    />
-                    <NumField
-                      label="Rotate (°)"
-                      value={selectedItem.rotDeg}
-                      min={-180}
-                      max={180}
-                      step={5}
-                      onChange={(rotDeg) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, rotDeg } : cur))}
-                    />
-                    <NumField
-                      label="Side 1 (mm)"
-                      value={selectedItem.arm1}
-                      min={1}
-                      max={300}
-                      step={0.5}
-                      onChange={(arm1) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, arm1 } : cur))}
-                    />
-                    <NumField
-                      label="Side 2 (mm)"
-                      value={selectedItem.arm2}
-                      min={1}
-                      max={300}
-                      step={0.5}
-                      onChange={(arm2) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, arm2 } : cur))}
-                    />
+                  <div className="space-y-2.5">
+                    <div className="space-y-1">
+                      <span className="block text-[11px] font-semibold text-slate-600">Joint Type (Angle or Curve)</span>
+                      <div className="grid grid-cols-2 gap-1 bg-slate-100 p-0.5 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelected((cur) => (cur.type === 'angle' ? { ...cur, jointStyle: 'angle' } : cur))
+                          }
+                          className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                            selectedItem.jointStyle !== 'curve'
+                              ? 'bg-white text-[#075985] shadow-xs'
+                              : 'text-slate-600 hover:text-[#1F2328]'
+                          }`}
+                        >
+                          Angle
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelected((cur) =>
+                              cur.type === 'angle'
+                                ? { ...cur, jointStyle: 'curve', jointRadius: cur.jointRadius ?? 3 }
+                                : cur
+                            )
+                          }
+                          className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                            selectedItem.jointStyle === 'curve'
+                              ? 'bg-white text-[#075985] shadow-xs'
+                              : 'text-slate-600 hover:text-[#1F2328]'
+                          }`}
+                        >
+                          Curve
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <NumField
+                        label="Bend Angle (°)"
+                        value={selectedItem.bendAngleDeg}
+                        min={-180}
+                        max={180}
+                        step={5}
+                        onChange={(bendAngleDeg) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, bendAngleDeg } : cur))}
+                      />
+                      {selectedItem.jointStyle === 'curve' ? (
+                        <NumField
+                          label="Curve Radius (mm)"
+                          value={selectedItem.jointRadius ?? 3}
+                          min={0.5}
+                          max={60}
+                          step={0.5}
+                          onChange={(jointRadius) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, jointRadius } : cur))}
+                        />
+                      ) : (
+                        <NumField
+                          label="Rotate (°)"
+                          value={selectedItem.rotDeg}
+                          min={-180}
+                          max={180}
+                          step={5}
+                          onChange={(rotDeg) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, rotDeg } : cur))}
+                        />
+                      )}
+                      {selectedItem.jointStyle === 'curve' && (
+                        <NumField
+                          label="Rotate (°)"
+                          value={selectedItem.rotDeg}
+                          min={-180}
+                          max={180}
+                          step={5}
+                          onChange={(rotDeg) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, rotDeg } : cur))}
+                        />
+                      )}
+                      <NumField
+                        label="Side 1 (mm)"
+                        value={selectedItem.arm1}
+                        min={1}
+                        max={300}
+                        step={0.5}
+                        onChange={(arm1) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, arm1 } : cur))}
+                      />
+                      <NumField
+                        label="Side 2 (mm)"
+                        value={selectedItem.arm2}
+                        min={1}
+                        max={300}
+                        step={0.5}
+                        onChange={(arm2) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, arm2 } : cur))}
+                      />
+                      <NumField
+                        label="Move X (mm)"
+                        value={selectedItem.vx}
+                        min={-50}
+                        max={400}
+                        step={0.5}
+                        onChange={(vx) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, vx } : cur))}
+                      />
+                      <NumField
+                        label="Move Y (mm)"
+                        value={selectedItem.vy}
+                        min={-50}
+                        max={400}
+                        step={0.5}
+                        onChange={(vy) => updateSelected((cur) => (cur.type === 'angle' ? { ...cur, vy } : cur))}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSplitAngleToLines}
+                      className="w-full py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                    >
+                      Separate into 2 Lines
+                    </button>
                   </div>
                 )}
 
                 {selectedItem.type === 'arc' && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <NumField
-                      label="Curve Bulge (mm)"
-                      value={selectedItem.bulge}
-                      min={-150}
-                      max={150}
-                      step={0.5}
-                      onChange={(bulge) => updateSelected((cur) => (cur.type === 'arc' ? { ...cur, bulge } : cur))}
-                    />
-                    <div className="flex items-end pb-1 text-[11px] text-slate-500">
-                      Or drag the amber middle dot
+                  <div className="space-y-2.5">
+                    <div className="space-y-1">
+                      <span className="block text-[11px] font-semibold text-slate-600">Segment / Joint Style</span>
+                      <div className="grid grid-cols-3 gap-1 bg-slate-100 p-0.5 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => updateSelected((cur) => (cur.type === 'arc' ? convertArcToLine(cur) : cur))}
+                          className="py-1.5 rounded-md text-[11px] font-semibold text-slate-600 hover:text-[#1F2328]"
+                        >
+                          Line
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateSelected((cur) => (cur.type === 'arc' ? convertArcToAngleJoint(cur, 'angle') : cur))}
+                          className="py-1.5 rounded-md text-[11px] font-semibold text-slate-600 hover:text-[#1F2328]"
+                        >
+                          Angle Joint
+                        </button>
+                        <button
+                          type="button"
+                          className="py-1.5 rounded-md text-[11px] font-semibold bg-white text-[#075985] shadow-xs"
+                        >
+                          Curve
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <NumField
+                        label="Curve Bulge (mm)"
+                        value={selectedItem.bulge}
+                        min={-150}
+                        max={150}
+                        step={0.5}
+                        onChange={(bulge) => updateSelected((cur) => (cur.type === 'arc' ? { ...cur, bulge } : cur))}
+                      />
+                      <div className="flex items-end pb-1 text-[11px] text-slate-500">
+                        Or drag amber dot
+                      </div>
+                      <NumField
+                        label="Move X (mm)"
+                        value={selectedItem.x1}
+                        min={-50}
+                        max={400}
+                        step={0.5}
+                        onChange={(x1) => updateSelected((cur) => (cur.type === 'arc' ? translateCad2dItem(cur, x1 - cur.x1, 0) : cur))}
+                      />
+                      <NumField
+                        label="Move Y (mm)"
+                        value={selectedItem.y1}
+                        min={-50}
+                        max={400}
+                        step={0.5}
+                        onChange={(y1) => updateSelected((cur) => (cur.type === 'arc' ? translateCad2dItem(cur, 0, y1 - cur.y1) : cur))}
+                      />
                     </div>
                   </div>
                 )}
