@@ -147,11 +147,13 @@ export const ToolFinderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       onEnsureHome?.();
 
       const nextMode =
-        item.mode === 'pro' && mode !== 'pro'
-          ? 'pro'
-          : item.mode === 'beginner' && mode !== 'beginner'
-            ? 'beginner'
-            : mode;
+        item.mode === 'student'
+          ? 'student'
+          : item.mode === 'pro' && mode !== 'pro' && mode !== 'student'
+            ? 'pro'
+            : item.mode === 'beginner' && mode !== 'beginner'
+              ? 'beginner'
+              : mode;
 
       if (nextMode !== mode) {
         setMode(nextMode);
@@ -189,14 +191,18 @@ export const ToolFinderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
 
       let nextMode = mode;
-      if (
+      if (normalized === 'student-lab') {
+        nextMode = 'student';
+      } else if (
         normalized === 'pro-tools' ||
         normalized === 'power-tools' ||
         normalized === 'passives-tools' ||
         normalized === 'firmware-tools' ||
         normalized === 'rf-pcb-tools'
       ) {
-        nextMode = 'pro';
+        if (mode !== 'student') {
+          nextMode = 'pro';
+        }
       } else if (
         normalized === 'beginner-guide' ||
         normalized === 'leds-motors-tools' ||

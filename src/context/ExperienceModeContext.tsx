@@ -1,15 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-export type ExperienceMode = 'beginner' | 'pro';
+export type ExperienceMode = 'beginner' | 'student' | 'pro';
+export type StudentLevel = 'school' | 'college';
 
 const MODE_STORAGE_KEY = 'aje_experience_mode_v1';
+const STUDENT_LEVEL_STORAGE_KEY = 'aje_student_level_v1';
 const OPENING_SCREEN_STORAGE_KEY = 'aje_show_opening_screen_v1';
 const OPENING_SEEN_SESSION_KEY = 'aje_opening_seen_session_v1';
 
 interface ExperienceModeContextValue {
   mode: ExperienceMode;
   isBeginner: boolean;
+  isStudent: boolean;
   isPro: boolean;
+  studentLevel: StudentLevel;
+  setStudentLevel: (level: StudentLevel) => void;
   hasChosenMode: boolean;
   showOpeningScreen: boolean;
   isPickerOpen: boolean;
@@ -22,7 +27,10 @@ interface ExperienceModeContextValue {
 const ExperienceModeContext = createContext<ExperienceModeContextValue>({
   mode: 'pro',
   isBeginner: false,
+  isStudent: false,
   isPro: true,
+  studentLevel: 'school',
+  setStudentLevel: () => {},
   hasChosenMode: false,
   showOpeningScreen: true,
   isPickerOpen: false,
@@ -36,10 +44,21 @@ function readSavedMode(): ExperienceMode | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(MODE_STORAGE_KEY);
-    if (raw === 'beginner' || raw === 'pro') return raw;
+    if (raw === 'beginner' || raw === 'student' || raw === 'pro') return raw;
     return null;
   } catch {
     return null;
+  }
+}
+
+function readSavedStudentLevel(): StudentLevel {
+  if (typeof window === 'undefined') return 'school';
+  try {
+    const raw = window.localStorage.getItem(STUDENT_LEVEL_STORAGE_KEY);
+    if (raw === 'college' || raw === 'school') return raw;
+    return 'school';
+  } catch {
+    return 'school';
   }
 }
 
@@ -76,6 +95,7 @@ export const ExperienceModeProvider: React.FC<{ children: React.ReactNode }> = (
   const [savedMode] = useState<ExperienceMode | null>(() => readSavedMode());
   // Default to 'pro' underneath so SSR/search bots see all tools.
   const [mode, setModeState] = useState<ExperienceMode>(savedMode ?? 'pro');
+  const [studentLevel, setStudentLevelState] = useState<StudentLevel>(() => readSavedStudentLevel());
   const [hasChosenMode, setHasChosenMode] = useState<boolean>(savedMode !== null);
   const [showOpeningScreen, setShowOpeningScreenState] = useState<boolean>(() => readShowOpeningScreen());
   const [isPickerOpen, setIsPickerOpen] = useState<boolean>(() => {
@@ -97,6 +117,17 @@ export const ExperienceModeProvider: React.FC<{ children: React.ReactNode }> = (
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(MODE_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, []);
+
+  const setStudentLevel = useCallback((level: StudentLevel) => {
+    setStudentLevelState(level);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(STUDENT_LEVEL_STORAGE_KEY, level);
       } catch {
         // Ignore storage errors
       }
@@ -128,7 +159,10 @@ export const ExperienceModeProvider: React.FC<{ children: React.ReactNode }> = (
     () => ({
       mode,
       isBeginner: mode === 'beginner',
+      isStudent: mode === 'student',
       isPro: mode === 'pro',
+      studentLevel,
+      setStudentLevel,
       hasChosenMode,
       showOpeningScreen,
       isPickerOpen,
@@ -139,6 +173,8 @@ export const ExperienceModeProvider: React.FC<{ children: React.ReactNode }> = (
     }),
     [
       mode,
+      studentLevel,
+      setStudentLevel,
       hasChosenMode,
       showOpeningScreen,
       isPickerOpen,

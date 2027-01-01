@@ -1,4 +1,4 @@
-export type ToolAudienceMode = 'both' | 'beginner' | 'pro';
+export type ToolAudienceMode = 'both' | 'beginner' | 'student' | 'pro';
 
 export interface ToolRegistryItem {
   id: string;
@@ -11,6 +11,18 @@ export interface ToolRegistryItem {
 }
 
 export const TOOL_REGISTRY: ToolRegistryItem[] = [
+  // Student Mode Labs (#student-lab)
+  { id: 'stu:solver', label: 'Step-by-Step Circuit Solver', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'solver', mode: 'student', keywords: ['student', 'school', 'step', 'solver', 'ohm', 'series', 'parallel', 'energy', 'kwh'] },
+  { id: 'stu:quiz', label: 'Exam Quick Quiz (School & College)', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'quiz', mode: 'student', keywords: ['student', 'quiz', 'exam', 'test', 'mcq', 'practice'] },
+  { id: 'stu:school_lab', label: 'School Lab Notebook Builder', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'school_lab', mode: 'student', keywords: ['student', 'school', 'lab', 'notebook', 'print', 'report'] },
+  { id: 'stu:kmap', label: 'Digital Logic & K-Map Simplifier', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'kmap', mode: 'student', keywords: ['student', 'kmap', 'karnaugh', 'boolean', 'truth table', 'minterm', 'btech', 'mtech', 'digital'] },
+  { id: 'stu:opamp_rlc', label: 'Op-Amp, RC Filter & RLC Bode Plot', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'opamp_rlc', mode: 'student', keywords: ['student', 'bode', 'opamp', 'rlc', 'filter', 'resonance', 'cutoff', 'btech', 'mtech'] },
+  { id: 'stu:number_bitwise', label: 'Number System, IEEE-754 & Bitwise Lab', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'number_bitwise', mode: 'student', keywords: ['student', 'binary', 'hex', 'octal', 'ieee754', 'twos complement', 'bitwise', 'register'] },
+  { id: 'stu:dsp_control', label: 'DSP Nyquist Aliasing & Control Step Response', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'dsp_control', mode: 'student', keywords: ['student', 'dsp', 'nyquist', 'aliasing', 'fft', 'sampling', 'control', 'overshoot', 'damping'] },
+  { id: 'stu:college_lab', label: 'College Lab Record & Viva Prep', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'college_lab', mode: 'student', keywords: ['student', 'btech', 'mtech', 'viva', 'record', 'error percentage', 'print'] },
+  { id: 'stu:mcu_regs', label: 'MCU Registers, Timers & Bit-Mask Lab', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'mcu_regs', mode: 'student', keywords: ['student', 'esp32', 'stm32', '8051', 'uno', 'timer', 'baud', 'interrupt', 'bitmask'] },
+  { id: 'stu:formulas', label: 'Formula Sheet & Printable Cheat Card', sectionId: 'student-lab', sectionName: 'Student Mode Labs', tabId: 'formulas', mode: 'student', keywords: ['student', 'formula', 'cheat sheet', 'print', 'exam', 'revision'] },
+
   // Core Serial & Hardware Hubs
   { id: 'hub:usb', label: 'USB Serial Monitor & Plotter', sectionId: 'hubs', sectionName: 'Serial Hubs', mode: 'both', keywords: ['serial', 'usb', 'uart', 'monitor', 'plotter', 'graph', 'baud'] },
   { id: 'hub:ble', label: 'Bluetooth (BLE) Serial Hub', sectionId: 'hubs', sectionName: 'Serial Hubs', mode: 'both', keywords: ['bluetooth', 'ble', 'wireless', 'esp32'] },

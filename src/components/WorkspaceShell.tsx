@@ -9,6 +9,7 @@ import {
   Columns2,
   Compass,
   Cpu,
+  GraduationCap,
   LayoutList,
   Lightbulb,
   Radio,
@@ -40,6 +41,7 @@ import { UploadCodeSection } from './UploadCodeSection';
 import { StandaloneAppsSection } from './StandaloneAppsSection';
 import { ProjectsSection } from './ProjectsSection';
 import { CodingDemoSection } from './CodingDemoSection';
+import { StudentModeSection } from './student/StudentModeSection';
 import { useExperienceMode } from '../context/ExperienceModeContext';
 import { useToolFinder } from '../context/ToolFinderContext';
 import { TOOL_REGISTRY } from '../utils/toolRegistry';
@@ -55,6 +57,8 @@ interface WorkspaceShellProps {
 
 function getCategoryIcon(id: WorkspaceCategoryId): React.ReactNode {
   switch (id) {
+    case 'student-lab':
+      return <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />;
     case 'hubs-wiring':
       return <Usb className="w-4 h-4 shrink-0" aria-hidden="true" />;
     case 'guides-helpers':
@@ -77,7 +81,7 @@ function getCategoryIcon(id: WorkspaceCategoryId): React.ReactNode {
 }
 
 export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ onNavigate }) => {
-  const { mode, setMode, isBeginner } = useExperienceMode();
+  const { mode, setMode, isBeginner, isStudent } = useExperienceMode();
   const {
     layoutStyle,
     setLayoutStyle,
@@ -103,6 +107,8 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ onNavigate }) =>
 
   const renderActiveCategorySections = () => {
     switch (activeCategory.id) {
+      case 'student-lab':
+        return <StudentModeSection />;
       case 'guides-helpers':
         return (
           <>
@@ -208,6 +214,19 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ onNavigate }) =>
               >
                 <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Beginner</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('student')}
+                aria-pressed={isStudent}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  isStudent
+                    ? 'bg-[#075985] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-[#1F2328]'
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Student</span>
               </button>
               <button
                 type="button"
@@ -386,7 +405,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ onNavigate }) =>
           >
             <div className="px-2.5 py-1.5 border-b border-slate-100">
               <p className="text-xs font-bold text-[#1F2328]">
-                {isBeginner ? 'Guided Categories' : 'Engineering Workbench'}
+                {isBeginner ? 'Guided Categories' : isStudent ? 'Student Study Bench' : 'Engineering Workbench'}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Pick a station below or press Ctrl+K

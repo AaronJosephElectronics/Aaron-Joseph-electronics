@@ -103,9 +103,8 @@ export const LED_BOARDS: LedBoardSpec[] = [
     defaultClockPin: 'GPIO 7',
     pinOptions: ['GPIO 4', 'GPIO 5', 'GPIO 6', 'GPIO 7', 'GPIO 10'],
     strapWarningPins: [],
-    imageUrl:
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c2/ESP32_Dev_Board.jpg/960px-ESP32_Dev_Board.jpg',
-    imageCredit: 'Wikimedia Commons · ESP32 Dev Board',
+    imageUrl: '/components/esp32-c3-supermini.jpg',
+    imageCredit: 'Arduino Forum · ESP32-C3 SuperMini',
     summary: 'Compact USB-C board with full BLE 5 & OTA.',
   },
   {

@@ -49,8 +49,7 @@ export const WEATHER_MODULES: WeatherSensorModule[] = [
     name: 'SSD1306 0.96" OLED Display',
     interfaceType: 'I2C (3.3V · Addr 0x3C)',
     pins: 'Shares SDA GPIO 21 · SCL GPIO 22',
-    imageUrl:
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/1/14/OLED_display.jpg/960px-OLED_display.jpg',
+    imageUrl: '/components/oled-096-ssd1306.jpg',
     purpose: 'Crisp monochrome 128×64 status screen showing live local readings right on the box.',
   },
   {

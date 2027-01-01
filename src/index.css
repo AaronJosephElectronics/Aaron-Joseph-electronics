@@ -120,3 +120,28 @@ h3 {
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  body.student-printing * {
+    visibility: hidden !important;
+  }
+  body.student-printing .student-print-surface,
+  body.student-printing .student-print-surface * {
+    visibility: visible !important;
+  }
+  body.student-printing .student-print-surface {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 20px !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+  body.student-printing .no-print {
+    display: none !important;
+  }
+}
+

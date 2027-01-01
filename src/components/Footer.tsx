@@ -167,11 +167,14 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             <a href="#/st-joseph-code" onClick={(e) => go(e, 'st-joseph-code')} className="hover:text-[#075985] font-medium">
               St. Joseph Code
             </a>
+            <a href="#/st-joseph-cnc" onClick={(e) => go(e, 'st-joseph-cnc')} className="hover:text-[#075985] font-medium">
+              St. Joseph CNC
+            </a>
+            <a href="#/st-joseph-3d" onClick={(e) => go(e, 'st-joseph-3d')} className="hover:text-[#075985] font-medium">
+              St. Joseph 3D
+            </a>
             <a href="#/weather-station" onClick={(e) => go(e, 'weather-station')} className="hover:text-[#075985] font-medium">
               Weather Station
-            </a>
-            <a href="#/promo" onClick={(e) => go(e, 'promo')} className="hover:text-[#075985] font-medium">
-              Promo Ad Studio
             </a>
           </div>
           <div className="flex flex-wrap items-center gap-4">

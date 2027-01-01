@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 
-export type InstallableAppKey = 'aje' | 'esp' | 'led' | 'code';
+export type InstallableAppKey = 'aje' | 'esp' | 'led' | 'code' | 'cnc' | '3d';
 
 interface AppInstallDetails {
   key: InstallableAppKey;
@@ -55,9 +55,25 @@ export const INSTALLABLE_APPS: Record<InstallableAppKey, AppInstallDetails> = {
     packageId: 'com.aaronjoseph.stjosephcode',
     manifestUrl: 'https://aaron-joseph-electronics.onrender.com/manifest-st-joseph-code.json',
   },
+  cnc: {
+    key: 'cnc',
+    name: 'St. Joseph CNC',
+    shortName: 'St. Joseph CNC',
+    url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-cnc',
+    packageId: 'com.aaronjoseph.stjosephcnc',
+    manifestUrl: 'https://aaron-joseph-electronics.onrender.com/manifest-st-joseph-cnc.json',
+  },
+  '3d': {
+    key: '3d',
+    name: 'St. Joseph 3D',
+    shortName: 'St. Joseph 3D',
+    url: 'https://aaron-joseph-electronics.onrender.com/st-joseph-3d',
+    packageId: 'com.aaronjoseph.stjoseph3d',
+    manifestUrl: 'https://aaron-joseph-electronics.onrender.com/manifest-st-joseph-3d.json',
+  },
 };
 
-const APP_ORDER: InstallableAppKey[] = ['aje', 'esp', 'led', 'code'];
+const APP_ORDER: InstallableAppKey[] = ['aje', 'esp', 'led', 'code', 'cnc', '3d'];
 
 interface CopyFieldRowProps {
   label: string;
@@ -282,10 +298,10 @@ export const ApkFallbackGuideContent: React.FC<ApkFallbackGuideContentProps> = (
       {allowSwitchApp && (
         <div className="rounded-xl bg-white border border-slate-200 p-3.5 space-y-2.5">
           <p className="text-xs font-bold text-slate-900">
-            All 4 App PWA Links &amp; Package IDs
+            All Standalone App PWA Links &amp; Package IDs
           </p>
           <p className="text-[11px] text-slate-500">
-            Each app has its own link and unique Package ID so you can install all 4 at the same
+            Each app has its own link and unique Package ID so you can install them all at the same
             time on your phone.
           </p>
           <div className="space-y-3">

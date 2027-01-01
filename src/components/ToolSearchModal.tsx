@@ -40,7 +40,11 @@ export const ToolSearchModal: React.FC<ToolSearchModalProps> = ({ onEnsureHome }
     const q = query.trim().toLowerCase();
     const baseList =
       scope === 'current'
-        ? TOOL_REGISTRY.filter((t) => t.mode === 'both' || t.mode === mode)
+        ? TOOL_REGISTRY.filter((t) =>
+            mode === 'student'
+              ? t.mode === 'both' || t.mode === 'student' || t.mode === 'pro'
+              : t.mode === 'both' || t.mode === mode
+          )
         : TOOL_REGISTRY;
 
     if (!q) {
@@ -129,7 +133,11 @@ export const ToolSearchModal: React.FC<ToolSearchModalProps> = ({ onEnsureHome }
                 scope === 'current' ? 'bg-[#075985] text-white' : 'text-slate-600 hover:bg-slate-200/70'
               }`}
             >
-              {mode === 'beginner' ? 'Beginner Mode Only' : 'Pro Mode Only'}
+              {mode === 'beginner'
+                ? 'Beginner Mode Only'
+                : mode === 'student'
+                  ? 'Student Mode Only'
+                  : 'Pro Mode Only'}
             </button>
           </div>
           <span className="text-[11px] text-slate-500">
@@ -147,7 +155,9 @@ export const ToolSearchModal: React.FC<ToolSearchModalProps> = ({ onEnsureHome }
               const starred = isFavorite(item.id);
               const highlighted = idx === activeIdx;
               const switchesMode =
-                (item.mode === 'pro' && mode !== 'pro') || (item.mode === 'beginner' && mode !== 'beginner');
+                (item.mode === 'student' && mode !== 'student') ||
+                (item.mode === 'pro' && mode !== 'pro' && mode !== 'student') ||
+                (item.mode === 'beginner' && mode !== 'beginner');
               return (
                 <div
                   key={item.id}
@@ -165,7 +175,13 @@ export const ToolSearchModal: React.FC<ToolSearchModalProps> = ({ onEnsureHome }
                       <span>{item.sectionName}</span>
                       <span className="mx-1.5" aria-hidden="true">·</span>
                       <span>
-                        {item.mode === 'both' ? 'Beginner & Pro' : item.mode === 'pro' ? 'Pro Mode' : 'Beginner Mode'}
+                        {item.mode === 'both'
+                          ? 'All Modes'
+                          : item.mode === 'student'
+                            ? 'Student Mode'
+                            : item.mode === 'pro'
+                              ? 'Pro Mode'
+                              : 'Beginner Mode'}
                       </span>
                       {switchesMode && (
                         <>

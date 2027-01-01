@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, Check, Cpu } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, Check, Cpu, GraduationCap } from 'lucide-react';
 import { useExperienceMode } from '../context/ExperienceModeContext';
 import { AjeLogo } from './AjeLogo';
 
@@ -68,7 +68,7 @@ export const ModePickerModal: React.FC<ModePickerModalProps> = ({ allowAutoOpen 
           </div>
         </div>
       ) : (
-        <div className="w-full max-w-xl text-center space-y-6 my-auto">
+        <div className="w-full max-w-4xl text-center space-y-6 my-auto">
           <div className="space-y-2 flex flex-col items-center">
             <AjeLogo className="w-16 h-auto text-[#075985]" strokeWidth={11} />
             <h2
@@ -82,7 +82,7 @@ export const ModePickerModal: React.FC<ModePickerModalProps> = ({ allowAutoOpen 
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-left">
             <button
               type="button"
               onClick={() => setMode('beginner')}
@@ -120,6 +120,41 @@ export const ModePickerModal: React.FC<ModePickerModalProps> = ({ allowAutoOpen 
 
             <button
               type="button"
+              onClick={() => setMode('student')}
+              className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-all shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075985] ${
+                hasChosenMode && mode === 'student'
+                  ? 'border-[#075985] bg-[#F0F9FF] ring-1 ring-[#075985]/25'
+                  : 'border-slate-200 bg-white hover:border-[#075985]/60 hover:-translate-y-0.5'
+              }`}
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#E0F2FE] text-[#075985] font-mono text-sm font-bold">
+                    2
+                  </span>
+                  {hasChosenMode && mode === 'student' ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#075985]">
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Active</span>
+                    </span>
+                  ) : (
+                    <GraduationCap className="w-5 h-5 text-slate-400" aria-hidden="true" />
+                  )}
+                </div>
+                <div>
+                  <p className="text-lg font-bold text-[#1F2328]">2. Student Mode</p>
+                  <p className="text-xs text-slate-600 leading-relaxed mt-1">
+                    School &amp; B.Tech / M.Tech labs: step-by-step solver, quiz, K-Map, Op-Amp Bode, DSP/FFT, MCU registers, viva &amp; printable formulas.
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center justify-center rounded-xl bg-[#075985] hover:bg-[#0C4A6E] text-white px-4 py-2.5 text-xs font-semibold transition-colors">
+                Start in Student Mode
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMode('pro')}
               className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-all shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075985] ${
                 hasChosenMode && mode === 'pro'
@@ -130,7 +165,7 @@ export const ModePickerModal: React.FC<ModePickerModalProps> = ({ allowAutoOpen 
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#E0F2FE] text-[#075985] font-mono text-sm font-bold">
-                    2
+                    3
                   </span>
                   {hasChosenMode && mode === 'pro' ? (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#075985]">
@@ -142,7 +177,7 @@ export const ModePickerModal: React.FC<ModePickerModalProps> = ({ allowAutoOpen 
                   )}
                 </div>
                 <div>
-                  <p className="text-lg font-bold text-[#1F2328]">2. Professional Mode</p>
+                  <p className="text-lg font-bold text-[#1F2328]">3. Professional Mode</p>
                   <p className="text-xs text-slate-600 leading-relaxed mt-1">
                     Full bench right up front: all 9 calculators, PCB trace width, sleep budgets, Serial Graph Plotter &amp; BOM export.
                   </p>

@@ -1,0 +1,33 @@
+{
+  "id": "/st-joseph-cnc",
+  "name": "St. Joseph CNC",
+  "short_name": "St. Joseph CNC",
+  "description": "Simple phone and desktop GRBL CNC controller with WebUSB OTG, Web Serial, live simulator, G-code maker, calibration tools, and optional 3D pen accessory support.",
+  "theme_color": "#FFFFFF",
+  "background_color": "#FFFFFF",
+  "display": "standalone",
+  "orientation": "any",
+  "categories": ["utilities", "productivity", "electronics"],
+  "start_url": "/st-joseph-cnc",
+  "scope": "/st-joseph-cnc",
+  "icons": [
+    {
+      "src": "/st-joseph-cnc-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/st-joseph-cnc-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/st-joseph-cnc-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

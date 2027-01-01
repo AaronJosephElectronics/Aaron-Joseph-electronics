@@ -7,6 +7,7 @@ import {
   Code2,
   Columns2,
   Cpu,
+  GraduationCap,
   LayoutList,
   Search,
   Star,
@@ -237,6 +238,19 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onNavigate }) => {
               >
                 <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Beginner</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('student')}
+                aria-pressed={mode === 'student'}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'student'
+                    ? 'bg-[#075985] text-white'
+                    : 'text-slate-600 hover:text-[#1F2328]'
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Student</span>
               </button>
               <button
                 type="button"

@@ -48,6 +48,32 @@ const STANDALONE_CARDS = [
       'Arduino IDE + MicroPython + Live .bin Flasher & Serial Monitor',
     ],
   },
+  {
+    key: 'cnc' as const,
+    view: 'st-joseph-cnc' as const,
+    title: 'St. Joseph CNC',
+    subtitle: 'Simple GRBL Controller · Phone USB OTG & Desktop',
+    description:
+      'Clean, beginner-friendly CNC controller for salvaged DVD-drive builds or custom machines — runs live in Simulator Mode or over real USB OTG.',
+    highlights: [
+      'Works on Android (WebUSB OTG) & PC (Web Serial) with GRBL 1.1',
+      'Built-in Text Plotter, SVG importer & calibration wizard',
+      'Supports Pen, Craft Blade & optional 3D Pen accessory',
+    ],
+  },
+  {
+    key: '3d' as const,
+    view: 'st-joseph-3d' as const,
+    title: 'St. Joseph 3D',
+    subtitle: 'Parametric CAD · + File Import & Sync with CNC',
+    description:
+      'Lightweight Onshape-style 3D designer for phone and desktop — sketch, extrude, revolve, import .STL/.OBJ/.GLTF models, and sync straight to St. Joseph CNC.',
+    highlights: [
+      'Feature Tree with Box, Cylinder, Polygon, Sketch & Revolve',
+      'Overhang warnings, optional pillar supports & .STL export',
+      'Offline Sync with CNC via shared device storage',
+    ],
+  },
 ];
 
 export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ onNavigate }) => {
@@ -66,7 +92,7 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
           {STANDALONE_CARDS.map((card) => (
             <article
               key={card.key}
@@ -128,13 +154,6 @@ export const StandaloneAppsSection: React.FC<StandaloneAppsSectionProps> = ({ on
             variant="inline"
             className="flex flex-col items-center"
           />
-          <button
-            type="button"
-            onClick={() => onNavigate('promo')}
-            className="text-xs font-semibold text-[#075985] hover:underline whitespace-nowrap"
-          >
-            Open Promo Ad Studio (15s–60s Free Video Generator) →
-          </button>
         </div>
       </div>
     </section>

@@ -3,6 +3,7 @@ import { ExperienceMode } from '../context/ExperienceModeContext';
 export type LayoutStyle = 'workbench' | 'tabbed';
 
 export type WorkspaceCategoryId =
+  | 'student-lab'
   | 'hubs-wiring'
   | 'guides-helpers'
   | 'calculators-parts'
@@ -167,12 +168,83 @@ const PRO_CATEGORIES: WorkspaceCategoryMeta[] = [
   },
 ];
 
+const STUDENT_CATEGORIES: WorkspaceCategoryMeta[] = [
+  {
+    id: 'student-lab',
+    label: 'Student Lab & Exam Prep',
+    short: 'Step solver, quiz, K-Map, Bode, DSP, MCU & printable formulas',
+    sectionIds: ['student-lab'],
+    subLinks: [
+      { label: 'School & College Labs', sectionId: 'student-lab' },
+    ],
+  },
+  {
+    id: 'calculators-parts',
+    label: 'Calculators & Parts',
+    short: "Ohm's law, color bands, SMD decoder, IC & BOM CSV exporter",
+    sectionIds: ['calculators', 'part-finders', 'bench-tools'],
+    subLinks: [
+      { label: 'Circuit Calculators', sectionId: 'calculators' },
+      { label: 'Part Finders & I²C', sectionId: 'part-finders' },
+      { label: 'Wire, Battery & BOM', sectionId: 'bench-tools' },
+    ],
+  },
+  {
+    id: 'hubs-wiring',
+    label: 'Pinouts, Wiring & Serial',
+    short: 'Safe pin builder, ESP32/Uno/Pico pinouts & USB/BLE/Wi-Fi hub',
+    sectionIds: ['wiring-builder', 'pinouts', 'hubs', 'uploader'],
+    subLinks: [
+      { label: 'Safe Pin Matrix Builder', sectionId: 'wiring-builder' },
+      { label: 'Board Pinouts', sectionId: 'pinouts' },
+      { label: 'Serial Hubs & Plotter', sectionId: 'hubs' },
+      { label: 'USB Firmware Flasher', sectionId: 'uploader' },
+    ],
+  },
+  {
+    id: 'pro-power-passives',
+    label: 'Analog, Power & Filters',
+    short: 'Op-Amps, thermal math, Buck/Boost, RC/RLC & sensors',
+    sectionIds: ['pro-tools', 'power-tools', 'passives-tools'],
+    subLinks: [
+      { label: 'Pro Engineering Lab', sectionId: 'pro-tools' },
+      { label: 'Power & Regulators', sectionId: 'power-tools' },
+      { label: 'Passives & Timing', sectionId: 'passives-tools' },
+    ],
+  },
+  {
+    id: 'firmware-rf',
+    label: 'MCU, RF & PCB',
+    short: 'UART/SPI timing, IEEE-754, deep sleep, antennas & traces',
+    sectionIds: ['firmware-tools', 'rf-pcb-tools'],
+    subLinks: [
+      { label: 'MCU & Firmware', sectionId: 'firmware-tools' },
+      { label: 'RF, Antennas & PCB', sectionId: 'rf-pcb-tools' },
+    ],
+  },
+  {
+    id: 'code-apps',
+    label: 'Code, Apps & Projects',
+    short: 'Starter sketches, compilers, weather station & companion apps',
+    sectionIds: ['codes', 'compilers', 'apps', 'weather-station', 'projects', 'news', 'demos'],
+    subLinks: [
+      { label: 'Example Sketches', sectionId: 'codes' },
+      { label: 'Compilers & IDE Guide', sectionId: 'compilers' },
+      { label: 'Standalone Apps', sectionId: 'apps' },
+    ],
+  },
+];
+
 export function getCategoriesForMode(mode: ExperienceMode): WorkspaceCategoryMeta[] {
-  return mode === 'beginner' ? BEGINNER_CATEGORIES : PRO_CATEGORIES;
+  if (mode === 'beginner') return BEGINNER_CATEGORIES;
+  if (mode === 'student') return STUDENT_CATEGORIES;
+  return PRO_CATEGORIES;
 }
 
 export function getDefaultCategoryId(mode: ExperienceMode): WorkspaceCategoryId {
-  return mode === 'beginner' ? 'guides-helpers' : 'calculators-parts';
+  if (mode === 'beginner') return 'guides-helpers';
+  if (mode === 'student') return 'student-lab';
+  return 'calculators-parts';
 }
 
 export function findCategoryIdForSection(
@@ -183,10 +255,13 @@ export function findCategoryIdForSection(
   const list = getCategoriesForMode(mode);
   const direct = list.find((cat) => cat.sectionIds.includes(normalized));
   if (direct) return direct.id;
-  // Also search the opposite list in case a mode switch is pending
-  const altList = mode === 'beginner' ? PRO_CATEGORIES : BEGINNER_CATEGORIES;
-  const altMatch = altList.find((cat) => cat.sectionIds.includes(normalized));
-  return altMatch ? altMatch.id : null;
+  // Also search the other mode lists in case a mode switch is pending
+  const allLists = [STUDENT_CATEGORIES, BEGINNER_CATEGORIES, PRO_CATEGORIES];
+  for (const candidate of allLists) {
+    const match = candidate.find((cat) => cat.sectionIds.includes(normalized));
+    if (match) return match.id;
+  }
+  return null;
 }
 
 export const BEGINNER_GOAL_CARDS: BeginnerGoalCard[] = [

@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, ChevronDown, Columns2, Cpu, Github, LayoutList, Menu, Search, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, Columns2, Cpu, Github, GraduationCap, LayoutList, Menu, Search, X } from 'lucide-react';
 import { AjeLogo } from './AjeLogo';
 import { OFFICIAL_GITHUB_REPO } from './TrustInfoModal';
 import { PWAInstallButton } from '../hooks/usePWAInstall';
 import { ExperienceMode, useExperienceMode } from '../context/ExperienceModeContext';
 import { useToolFinder } from '../context/ToolFinderContext';
 
-export type AppView = 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'st-joseph-code' | 'weather-station' | 'promo';
+export type AppView = 'home' | 'st-joseph-esp' | 'port-city-2' | 'st-joseph-app-demo' | 'st-joseph-led' | 'st-joseph-code' | 'st-joseph-cnc' | 'st-joseph-3d' | 'weather-station';
 
 interface NavbarProps {
   activeView: AppView;
@@ -14,6 +14,7 @@ interface NavbarProps {
 }
 
 const TOOL_LINKS = [
+  { href: '#student-lab', label: 'Student Mode Labs', detail: 'Solver, quiz, K-Map, Bode, DSP & formulas' },
   { href: '#hubs', label: 'Serial Hubs', detail: 'USB, BLE & Wi-Fi console' },
   { href: '#calculators', label: 'Calculators', detail: 'Ohm, LED, RC & timer math' },
   { href: '#part-finders', label: 'Part Finders', detail: 'Resistor, SMD, IC & I²C lookup' },
@@ -54,7 +55,8 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
   const visibleToolLinks = TOOL_LINKS.filter((item) => {
     if (
       mode === 'beginner' &&
-      (item.href === '#pro-tools' ||
+      (item.href === '#student-lab' ||
+        item.href === '#pro-tools' ||
         item.href === '#power-tools' ||
         item.href === '#passives-tools' ||
         item.href === '#firmware-tools' ||
@@ -62,7 +64,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
     ) {
       return false;
     }
-    if (mode === 'pro' && (item.href === '#beginner-guide' || item.href === '#leds-motors-tools' || item.href === '#beginner-helpers')) {
+    if (mode === 'pro' && (item.href === '#student-lab' || item.href === '#beginner-guide' || item.href === '#leds-motors-tools' || item.href === '#beginner-helpers')) {
       return false;
     }
     return true;
@@ -229,7 +231,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
                 >
                   <span>Select Mode</span>
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#075985]">
-                    <span>{mode === 'beginner' ? 'Beginner' : 'Pro'}</span>
+                    <span>{mode === 'beginner' ? 'Beginner' : mode === 'student' ? 'Student' : 'Pro'}</span>
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform ${modeMenuExpanded ? 'rotate-180' : ''}`} />
                   </span>
                 </button>
@@ -238,6 +240,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
                     {(
                       [
                         { id: 'beginner' as const, label: 'Beginner Mode', desc: 'Guided tips & calm layout', icon: <BookOpen className="w-4 h-4" /> },
+                        { id: 'student' as const, label: 'Student Mode', desc: 'School & B.Tech / M.Tech labs', icon: <GraduationCap className="w-4 h-4" /> },
                         { id: 'pro' as const, label: 'Pro Mode', desc: 'All tools & dense specs', icon: <Cpu className="w-4 h-4" /> },
                       ]
                     ).map((opt) => {
@@ -369,13 +372,14 @@ export const Navbar: React.FC<NavbarProps> = ({ activeView, onNavigate }) => {
             <div className="flex items-center justify-between px-1">
               <span className="text-xs font-semibold text-slate-700">Select Mode</span>
               <span className="text-[11px] font-semibold text-[#075985]">
-                Currently: {mode === 'beginner' ? 'Beginner' : 'Pro'}
+                Currently: {mode === 'beginner' ? 'Beginner' : mode === 'student' ? 'Student' : 'Pro'}
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
                   { id: 'beginner' as const, label: 'Beginner', icon: <BookOpen className="w-3.5 h-3.5" /> },
+                  { id: 'student' as const, label: 'Student', icon: <GraduationCap className="w-3.5 h-3.5" /> },
                   { id: 'pro' as const, label: 'Pro', icon: <Cpu className="w-3.5 h-3.5" /> },
                 ]
               ).map((opt) => {

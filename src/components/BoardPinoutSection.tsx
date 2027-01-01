@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Cpu, Download, ExternalLink, Maximize2, TriangleAlert, X } from 'lucide-react';
+import { Download, ExternalLink, Maximize2, TriangleAlert, X } from 'lucide-react';
 import { BOARD_DEFINITIONS, BoardId, PinFilter, PinInfo } from './boardPinoutData';
+
+const BOARD_TOP_IMAGES: Record<BoardId, string> = {
+  'esp32-30': '/boards/esp32-devkit-v1.png',
+  'nodemcu-32s': '/boards/nodemcu-32s.png',
+  'esp32-s3-devkitc': '/boards/esp32-s3-devkitc.png',
+  'esp32-s3-supermini': '/boards/esp32-s3-supermini.png',
+  'uno-r3': '/boards/arduino-uno.png',
+  'nano': '/boards/arduino-nano.png',
+  'rp2040-pico': '/boards/raspberry-pi-pico.png',
+};
 
 const FILTERS: Array<{ id: PinFilter; label: string }> = [
   { id: 'all', label: 'All Pins' },
@@ -238,24 +248,13 @@ export const BoardPinoutSection: React.FC = () => {
                 {board.leftPins.map((pin) => renderPinButton(pin, 'left'))}
               </div>
 
-              <div
-                className="w-16 sm:w-28 rounded-xl border border-slate-700/40 flex flex-col items-center justify-between py-4 px-2 text-white shadow-inner select-none"
-                style={{ backgroundColor: board.pcbColor }}
-                aria-hidden="true"
-              >
-                <div className="w-10 sm:w-16 h-6 sm:h-8 rounded border border-white/20 bg-black/25 flex items-center justify-center">
-                  <span className="font-mono text-[8px] sm:text-[9px] text-white/70">ANT</span>
-                </div>
-
-                <div className="flex flex-col items-center gap-1.5 my-4 text-center">
-                  <Cpu className="w-5 h-5 sm:w-7 sm:h-7 text-sky-200/90" />
-                  <span className="font-mono text-[9px] sm:text-[10px] font-semibold leading-tight text-white/90">
-                    {board.chip}
-                  </span>
-                </div>
-
-                <div className="w-9 sm:w-12 h-5 rounded-sm bg-slate-300 text-slate-900 flex items-center justify-center border border-slate-400">
-                  <span className="font-mono text-[8px] sm:text-[9px] font-bold">{board.usbLabel}</span>
+              <div className="flex items-center justify-center px-0.5 sm:px-1.5 py-2 select-none">
+                <div className="w-20 sm:w-40 flex items-center justify-center h-full">
+                  <img
+                    src={BOARD_TOP_IMAGES[board.id]}
+                    alt={`${board.name} top view`}
+                    className="w-full h-full max-h-[560px] object-contain drop-shadow-sm rounded-md"
+                  />
                 </div>
               </div>
 
